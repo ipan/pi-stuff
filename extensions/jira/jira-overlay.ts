@@ -8,6 +8,7 @@ const hyperlink = (url: string) => `\x1b]8;;${url}\x07${url}\x1b]8;;\x07`;
 export class JiraIssueOverlay {
 	private scrollTop = 0;
 	private showAdditional = false;
+	private showComments = false;
 	private bodyViewport = BODY_LINES;
 	private renderedBody: string[] = [];
 
@@ -32,10 +33,34 @@ export class JiraIssueOverlay {
 		return this.renderedBody.length || this.view.description.split("\n").length;
 	}
 
+	private relativeTime(value: string): string {
+		const timestamp = Date.parse(value);
+		if (Number.isNaN(timestamp)) return "unknown time";
+		const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60_000));
+		if (minutes < 1) return "now";
+		if (minutes < 60) return `${minutes}m ago`;
+		if (minutes < 1_440) return `${Math.floor(minutes / 60)}h ago`;
+		return `${Math.floor(minutes / 1_440)}d ago`;
+	}
+
+	private commentLines(): string[] {
+		return this.view.comments.flatMap((comment, index) => [
+			`${comment.author} · ${this.relativeTime(comment.created)}`,
+			...new Markdown(comment.body, 0, 0, getMarkdownTheme()).render(Math.max(1, (this.tui.terminal?.columns ?? 80) - 4)),
+			...(index < this.view.comments.length - 1 ? ["────────────────────────────────────────"] : []),
+		]);
+	}
+
 	private footerLines(): string[] {
+		if (this.showComments) return [`Comments (${this.view.commentsTotal})  [c: collapse]`];
 		const fields = this.showAdditional ? this.view.additionalFields.map(([label, value]) => `${label}: ${value}`) : [];
+		const recent = this.view.comments.slice(-2).map((comment) => `• ${comment.author} · ${this.relativeTime(comment.created)}  ${comment.body.replace(/\s+/gu, " ")}`);
+		const older = this.view.commentsTotal - recent.length;
 		return [
 			...fields,
+			`Comments (${this.view.commentsTotal})  [c: expand]`,
+			...recent,
+			...(older > 0 ? [`+${older} older comment${older === 1 ? "" : "s"}`] : []),
 			`Issue type: ${this.view.issueType} · Priority: ${this.view.priority}`,
 			this.view.url ? hyperlink(this.view.url) : "Jira URL: —",
 		];
@@ -60,11 +85,15 @@ export class JiraIssueOverlay {
 	handleInput(data: string): void {
 		const oldScroll = this.scrollTop;
 		const oldAdditional = this.showAdditional;
+		const oldComments = this.showComments;
 		if (matchesKey(data, Key.escape)) {
 			this.done();
 			return;
 		}
-		if (matchesKey(data, Key.tab)) {
+		if (data === "c") {
+			this.showComments = !this.showComments;
+			this.scrollTop = 0;
+		} else if (matchesKey(data, Key.tab)) {
 			this.showAdditional = !this.showAdditional;
 		} else if (matchesKey(data, Key.up)) {
 			this.scrollTop--;
@@ -82,7 +111,7 @@ export class JiraIssueOverlay {
 			return;
 		}
 		this.clampScroll();
-		if (oldScroll !== this.scrollTop || oldAdditional !== this.showAdditional) {
+		if (oldScroll !== this.scrollTop || oldAdditional !== this.showAdditional || oldComments !== this.showComments) {
 			this.invalidate();
 			this.tui.requestRender();
 		}
@@ -95,7 +124,9 @@ export class JiraIssueOverlay {
 		const line = (value: string) => `${border} ${truncateToWidth(value, innerWidth, "", true)} ${border}`;
 		const header = wrapTextWithAnsi(this.theme.fg("accent", this.view.summary), innerWidth);
 		const footer = this.footerLines();
-		this.renderedBody = new Markdown(this.view.description, 0, 0, getMarkdownTheme()).render(innerWidth);
+		this.renderedBody = this.showComments
+			? this.commentLines()
+			: new Markdown(this.view.description, 0, 0, getMarkdownTheme()).render(innerWidth);
 		const maxHeight = Math.floor((this.tui.terminal?.rows ?? (BODY_LINES + header.length + footer.length + 4)) * 0.6);
 		this.bodyViewport = Math.max(1, maxHeight - header.length - footer.length - 4);
 		this.clampScroll();

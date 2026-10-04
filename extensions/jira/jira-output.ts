@@ -3,6 +3,7 @@ export class JiraOutputError extends Error {
 }
 
 type Item = Record<string, unknown>;
+export type JiraComment = { author: string; body: string; created: string };
 export type JiraViewModel = {
 	key: string;
 	summary: string;
@@ -10,6 +11,8 @@ export type JiraViewModel = {
 	issueType: string;
 	priority: string;
 	url?: string;
+	comments: JiraComment[];
+	commentsTotal: number;
 	additionalFields: Array<[label: string, value: string]>;
 };
 const record = (value: unknown): Item | null => value && typeof value === "object" && !Array.isArray(value) ? value as Item : null;
@@ -58,13 +61,27 @@ function markdownDescription(value: unknown): string {
 	const markdown = description(value).trim();
 	return markdown.replace(/\n{3,}/gu, "\n\n");
 }
+function comments(item: Item): { values: JiraComment[]; total: number } {
+	const container = record(item.comment) ?? record(item.comments);
+	const raw = Array.isArray(container?.comments) ? container.comments : [];
+	const values = raw.map(record).filter((comment): comment is Item => !!comment).map((comment) => ({
+		author: field(comment, "author"),
+		body: markdownDescription(comment.body) || "—",
+		created: typeof comment.created === "string" ? comment.created : "",
+	}));
+	const total = typeof container?.total === "number" ? container.total : values.length;
+	return { values, total };
+}
 export function parseViewResult(payload: unknown): JiraViewModel {
 	const item = valid(items(payload)[0] ?? {});
 	const labels = Array.isArray(item.labels) ? item.labels.filter((x): x is string => typeof x === "string").join(", ") : "";
+	const commentData = comments(item);
 	return {
 		key: field(item, "key"), summary: field(item, "summary"), description: markdownDescription(item.description) || "—",
 		issueType: field(item, "issuetype"), priority: field(item, "priority"),
 		url: typeof item.url === "string" ? item.url : undefined,
+		comments: commentData.values,
+		commentsTotal: commentData.total,
 		additionalFields: [["Assignee", field(item, "assignee")], ["Sprint", field(item, "sprint")], ["Reporter", field(item, "reporter")], ["Resolution", field(item, "resolution")], ["Labels", labels || "—"]],
 	};
 }

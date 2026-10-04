@@ -5,10 +5,9 @@ import { JiraOutputError, formatMutationResult, formatSearchResult, formatViewRe
 import { TwgError, buildCreateArgs, buildSearchArgs, buildUpdateArgs, buildViewArgs, createTwgClient } from "./twg.ts";
 import { ModelOutputError, convertNaturalLanguageToJql, draftComment, draftCreateFields, draftUpdateFields, inferCreateFields } from "./inference.ts";
 import { collectCreateDraft, collectUpdateDraft, previewDraft } from "./prompts.ts";
-import jiti from "/Users/ivan.pan/.asdf/installs/nodejs/26.8.2/lib/node_modules/@earendil-works/pi-coding-agent/node_modules/jiti/lib/jiti.mjs";
+import jiti from "jiti";
 
-const piDirectory = "/Users/ivan.pan/.asdf/installs/nodejs/26.8.2/lib/node_modules/@earendil-works/pi-coding-agent";
-const load = jiti(import.meta.url, { alias: { "@earendil-works/pi-coding-agent": `${piDirectory}/dist/index.js`, "@earendil-works/pi-tui": `${piDirectory}/node_modules/@earendil-works/pi-tui/dist/index.js` } });
+const load = jiti(import.meta.url, { alias: { "@earendil-works/pi-coding-agent": import.meta.resolve("@earendil-works/pi-coding-agent"), "@earendil-works/pi-tui": import.meta.resolve("@earendil-works/pi-tui") } });
 const { createJiraCommandHandler } = await load("./index.ts");
 const { JiraIssueOverlay } = await load("./jira-overlay.ts");
 const { visibleWidth } = await load("@earendil-works/pi-tui");
@@ -72,6 +71,7 @@ test("parses structured Jira view data for the issue overlay", () => {
 	assert.deepEqual(view, {
 		key: "IRS-66465", summary: "A very long summary", description: "# Context\n\n`Details`\n\n- One",
 		issueType: "Task", priority: "High", url: "https://example.atlassian.net/browse/IRS-66465",
+		comments: [], commentsTotal: 0,
 		additionalFields: [["Assignee", "Ada"], ["Sprint", "Sprint 1"], ["Reporter", "Lin"], ["Resolution", "Done"], ["Labels", "one, two"]],
 	});
 	assert.deepEqual(parseViewResult({ data: [{ key: "IRS-66465", summary: "Summary" }] }).additionalFields, [["Assignee", "—"], ["Sprint", "—"], ["Reporter", "—"], ["Resolution", "—"], ["Labels", "—"]]);
@@ -109,6 +109,34 @@ test("renders and controls the Jira issue overlay", () => {
 	assert.match(afterScroll, /Issue type: Task · Priority: High/);
 	overlay.handleInput("\x1b");
 	assert.equal(closed, true);
+});
+
+test("shows the two newest comment previews and expands the full comment timeline", () => {
+	const view = parseViewResult({ data: [{
+		key: "IO-781", summary: "Comment prototype", description: "Details", issuetype: { name: "Task" }, priority: { name: "High" },
+		comment: {
+			total: 3,
+			comments: [
+				{ author: { displayName: "Ada" }, created: "2026-01-01T10:00:00.000+0000", body: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "First discussion." }] }] } },
+				{ author: { displayName: "Lin" }, created: "2026-01-02T10:00:00.000+0000", body: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Second discussion." }] }] } },
+				{ author: { displayName: "Bob" }, created: "2026-01-03T10:00:00.000+0000", body: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Latest discussion." }] }] } },
+			],
+		},
+	}] });
+	const tui = { requestRender: () => {}, terminal: { rows: 30 } } as any;
+	const theme = { fg: (_name: string, text: string) => text, bold: (text: string) => text } as any;
+	const overlay = new JiraIssueOverlay(view, theme, tui, () => {});
+	const collapsed = overlay.render(60).join("\n");
+	assert.match(collapsed, /Comments \(3\).*\[c: expand\]/);
+	assert.match(collapsed, /Lin.*Second discussion/);
+	assert.match(collapsed, /Bob.*Latest discussion/);
+	assert.doesNotMatch(collapsed, /Ada.*First discussion/);
+	assert.match(collapsed, /\+1 older comment/);
+	assert.deepEqual(view.comments.map(({ author, body }) => [author, body]), [["Ada", "First discussion."], ["Lin", "Second discussion."], ["Bob", "Latest discussion."]]);
+	overlay.handleInput("c");
+	const expanded = overlay.render(60).join("\n");
+	assert.match(expanded, /Comments \(3\).*\[c: collapse\]/);
+	for (const expected of ["Ada", "First discussion", "Lin", "Second discussion", "Bob", "Latest discussion"]) assert.match(expanded, new RegExp(expected));
 });
 
 test("renders compact search rows and rejects unknown envelopes", () => {

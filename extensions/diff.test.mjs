@@ -1,12 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import jiti from "/Users/ivan.pan/.asdf/installs/nodejs/26.8.2/lib/node_modules/@earendil-works/pi-coding-agent/node_modules/jiti/lib/jiti.mjs";
+import jiti from "jiti";
 
-const piDirectory = "/Users/ivan.pan/.asdf/installs/nodejs/26.8.2/lib/node_modules/@earendil-works/pi-coding-agent";
 const load = jiti(import.meta.url, {
 	alias: {
-		"@earendil-works/pi-coding-agent": `${piDirectory}/dist/index.js`,
-		"@earendil-works/pi-tui": `${piDirectory}/node_modules/@earendil-works/pi-tui/dist/index.js`,
+		"@earendil-works/pi-coding-agent": import.meta.resolve("@earendil-works/pi-coding-agent"),
+		"@earendil-works/pi-tui": import.meta.resolve("@earendil-works/pi-tui"),
 	},
 });
 const { DiffViewer } = await load("./diff.ts");
