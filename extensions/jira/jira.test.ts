@@ -49,6 +49,19 @@ test("renders selected compact view fields", () => {
 	for (const expected of ["PROJ-123", "Ship Jira command", "Sprint 42", "Reporter: Lin", "Resolution: Done", "cli, jira"]) assert.match(text, new RegExp(expected));
 });
 
+test("converts Jira mentions to plain @name text and preserves Markdown links", () => {
+	const view = parseViewResult({ data: [{
+		key: "PROJ-123", summary: "Mentions", description: { type: "doc", content: [{ type: "paragraph", content: [
+			{ type: "text", text: "Hi " },
+			{ type: "mention", attrs: { displayName: "Ada Lovelace", id: "account-id" } },
+			{ type: "text", text: " see " },
+			{ type: "text", text: "the issue", marks: [{ type: "link", attrs: { href: "https://example.com" } }] },
+		] }] },
+	}] });
+	assert.equal(view.description, "Hi @Ada Lovelace see [the issue](https://example.com)");
+	assert.doesNotMatch(view.description, /account-id/);
+});
+
 test("renders the live twg view envelope and ADF description", () => {
 	const text = formatViewResult({ data: [{ key: "THB-8149", summary: "GenMax Sprint Build", description: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Generate the build." }] }] }, priority: { name: "Medium" }, assignee: { displayName: "Ivan Pan" }, reporter: { displayName: "Ada" }, resolution: { name: "Done" }, labels: [] }] });
 	assert.match(text, /THB-8149: GenMax Sprint Build/);

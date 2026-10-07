@@ -39,13 +39,21 @@ function description(value: unknown): string {
 	if (!node) return "";
 	const type = typeof node.type === "string" ? node.type : "";
 	const children = Array.isArray(node.content) ? node.content.map(description).filter(Boolean) : [];
+	if (type === "mention") {
+		const attrs = record(node.attrs);
+		const name = typeof attrs?.displayName === "string" ? attrs.displayName : typeof node.text === "string" ? node.text : "";
+		return name ? `@${name}` : "";
+	}
+	if (type === "hardBreak") return "  \n";
 	if (type === "text") {
 		let text = typeof node.text === "string" ? node.text : "";
 		for (const mark of Array.isArray(node.marks) ? node.marks : []) {
-			const name = record(mark)?.type;
+			const markNode = record(mark);
+			const name = markNode?.type;
 			if (name === "strong") text = `**${text}**`;
 			else if (name === "em") text = `*${text}*`;
 			else if (name === "code") text = `\`${text}\``;
+			else if (name === "link" && typeof record(markNode.attrs)?.href === "string") text = `[${text}](${record(markNode.attrs)!.href})`;
 		}
 		return text;
 	}
