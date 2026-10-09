@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import jiti from "jiti";
+import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const load = jiti(import.meta.url, { alias: {
 	"@earendil-works/pi-coding-agent": import.meta.resolve("@earendil-works/pi-coding-agent"),
@@ -9,20 +12,39 @@ const load = jiti(import.meta.url, { alias: {
 	"typebox/compile": import.meta.resolve("typebox/compile"),
 	"typebox/value": import.meta.resolve("typebox/value"),
 } });
-const { default: extension } = await load("./index.ts");
-function setup() {
+const { registerJiraExtension } = await load("./index.ts");
+async function setup(t: any, configuration?: any) {
+	const dir = await mkdtemp(join(tmpdir(), "jira-entry-test-"));
+	t.after(() => rm(dir, { recursive: true, force: true }));
+	const settingsPath = join(dir, "delivery.json");
+	if (configuration) await writeFile(settingsPath, JSON.stringify(configuration));
+	const models = new Map<string, any>();
+	const physical = { provider: "fixture", id: "physical", name: "Physical", api: "openai-completions", reasoning: true, input: ["text"], contextWindow: 100000, maxTokens: 1000 };
+	models.set("fixture/physical", physical);
+	let model: any = physical;
+	let thinking: any = "high";
+	let selections = 0;
 	const commands = new Map<string, any>();
 	const tools: any[] = [];
-	const events = new Map<string, (event: any) => void>();
+	const events = new Map<string, (event: any, ctx?: any) => any>();
 	const messages: Array<[string, unknown]> = [];
 	const pi: any = {
 		registerCommand: (name: string, command: any) => commands.set(name, command),
 		registerTool: (tool: any) => tools.push(tool),
-		on: (name: string, handler: (event: any) => void) => events.set(name, handler),
+		on: (name: string, handler: (event: any, ctx?: any) => any) => {
+			const previous = events.get(name);
+			events.set(name, async (event: any, ctx?: any) => { await previous?.(event, ctx); return handler(event, ctx); });
+		},
 		sendUserMessage: (message: string, options: unknown) => messages.push([message, options]),
+		registerVirtualModel: (definition: any) => models.set(`${definition.provider}/${definition.id}`, { ...definition, api: "pi-virtual" }),
+		unregisterVirtualModel: (provider: string, id: string) => models.delete(`${provider}/${id}`),
+		setModel: async (next: any) => { selections++; model = next; return true; },
+		getThinkingLevel: () => thinking,
+		setThinkingLevel: (level: string) => { thinking = level; },
 	};
-	extension(pi);
-	return { commands, tools, events, messages, pi };
+	await registerJiraExtension(pi, { settingsPath });
+	const context = (notify = (_message: string) => {}) => ({ model, modelRegistry: { find: (p: string, id: string) => models.get(`${p}/${id}`) }, hasUI: true, ui: ui(notify), isIdle: () => true, sessionManager: { getEntries: () => [], getLeafId: () => null } });
+	return { commands, tools, events, messages, pi, models, physical, settingsPath, context, selected: () => model, thinking: () => thinking, selections: () => selections };
 }
 const ui = (notify: (message: string, level?: string) => void = () => {}) => ({
 	input: async () => undefined,
@@ -32,8 +54,8 @@ const ui = (notify: (message: string, level?: string) => void = () => {}) => ({
 	notify,
 });
 
-test("registers the generic bridge and delivers only an opaque request ID", async () => {
-	const app = setup();
+test("registers the generic bridge and delivers only an opaque request ID", async (t) => {
+	const app = await setup(t);
 	assert.equal(app.commands.has("jira"), true);
 	assert.equal(app.tools.length, 1);
 	const notes: string[] = [];
@@ -49,8 +71,8 @@ test("registers the generic bridge and delivers only an opaque request ID", asyn
 	assert.deepEqual(notes, []);
 });
 
-test("keeps help immediate and rejects noninteractive command calls", async () => {
-	const app = setup();
+test("keeps help immediate and rejects noninteractive command calls", async (t) => {
+	const app = await setup(t);
 	const notes: string[] = [];
 	await app.commands.get("jira").handler("help", { hasUI: true, ui: ui((message) => notes.push(message)) });
 	assert.equal(app.messages.length, 0);
@@ -60,8 +82,8 @@ test("keeps help immediate and rejects noninteractive command calls", async () =
 	assert.match(notes.join("\n"), /interactive/i);
 });
 
-test("executes the stored view through Atlassian MCP and rejects replay", async () => {
-	const app = setup();
+test("executes the stored view through Atlassian MCP and rejects replay", async (t) => {
+	const app = await setup(t);
 	await app.commands.get("jira").handler("PROJ-123", { hasUI: true, ui: ui(), sessionManager: { getEntries: () => [], getLeafId: () => null } });
 	const delivery = app.messages[0]![0];
 	const id = /requestId\s*[:=]\s*["']?([\w-]+)/u.exec(delivery)?.[1];
@@ -85,4 +107,72 @@ test("executes the stored view through Atlassian MCP and rejects replay", async 
 	assert.match(overlay.view, /Saved issue/);
 	await assert.rejects(app.tools[0].execute("replay", { requestId: id }, undefined, undefined, context), /unknown|expired/i);
 	assert.equal(issueCalls, 1);
+});
+
+const saved = { version: 1, target: { provider: "fixture", id: "physical" }, capabilities: { name: "Physical", thinkingLevels: ["off", "low", "high"], input: ["text"], contextWindow: 100000, maxTokens: 1000 } };
+
+test("enable once preserves selection and reasoning across Jira and ordinary turns", async (t) => {
+	const app = await setup(t);
+	const notes: string[] = [];
+	const setupCommand = app.commands.get("jira-delivery");
+	await setupCommand.handler("enable", app.context((note) => notes.push(note)));
+	assert.equal(app.selected().api, "pi-virtual");
+	assert.equal(app.selected().provider, "jira-delivery");
+	assert.equal(app.thinking(), "high");
+	assert.equal(JSON.parse(await readFile(app.settingsPath, "utf8")).target.id, "physical");
+	const count = app.selections();
+	await setupCommand.handler("enable", app.context());
+	assert.equal(app.selections(), count);
+	await app.commands.get("jira").handler("PROJ-1", app.context());
+	const route = app.selected().route;
+	assert.equal(route({ reason: "user", thinkingLevel: "high", messages: [{ role: "user", content: app.messages[0][0] }] }, app.context()).thinkingLevel, "off");
+	assert.equal(route({ reason: "user", thinkingLevel: "high", messages: [{ role: "user", content: "normal input" }] }, app.context()).thinkingLevel, "high");
+	assert.equal(route({ reason: "direct", thinkingLevel: "low", messages: [] }, app.context()).thinkingLevel, "low");
+	assert.equal(app.selections(), count);
+	assert.equal(app.thinking(), "high");
+	await setupCommand.handler("disable", app.context());
+	assert.equal(app.selected(), app.physical);
+	assert.equal(app.thinking(), "high");
+	await assert.rejects(readFile(app.settingsPath), { code: "ENOENT" });
+	await setupCommand.handler("disable", app.context());
+});
+
+test("saved wrapper registers during loading without overriding physical selection", async (t) => {
+	const app = await setup(t, saved);
+	assert.ok(app.models.has("jira-delivery/same-model"));
+	assert.equal(app.selections(), 0);
+	assert.equal(app.selected(), app.physical);
+	await app.commands.get("jira").handler("help", app.context());
+	assert.equal(app.selections(), 0);
+});
+
+test("invalid config notifies safely and setup refuses other virtual models or unavailable targets", async (t) => {
+	const app = await setup(t, { secret: "bad config" });
+	const notes: string[] = [];
+	await app.events.get("session_start")?.({ reason: "resume" }, app.context((note) => notes.push(note)));
+	assert.equal(app.models.has("jira-delivery/same-model"), false);
+	assert.match(notes.join("\n"), /settings/i);
+	assert.doesNotMatch(notes.join("\n"), /bad config/);
+	const ctx = { ...app.context((note) => notes.push(note)), model: { api: "pi-virtual", provider: "other", id: "router" } };
+	await app.commands.get("jira-delivery").handler("enable", ctx);
+	assert.equal(app.selections(), 0);
+	assert.match(notes.join("\n"), /physical/i);
+	const missing = await setup(t, saved);
+	missing.models.delete("fixture/physical");
+	await missing.commands.get("jira-delivery").handler("disable", missing.context((note) => notes.push(note)));
+	assert.equal(missing.selections(), 0);
+	assert.equal(JSON.parse(await readFile(missing.settingsPath, "utf8")).version, 1);
+});
+
+test("selection failure never claims activation or deletes settings on disable", async (t) => {
+	const app = await setup(t);
+	const notes: string[] = [];
+	app.pi.setModel = async () => false;
+	await app.commands.get("jira-delivery").handler("enable", app.context((note) => notes.push(note)));
+	assert.equal(app.selected(), app.physical);
+	assert.match(notes.join("\n"), /failed|could not/i);
+	assert.doesNotMatch(notes.join("\n"), /enabled/i);
+	assert.equal(JSON.parse(await readFile(app.settingsPath, "utf8")).target.id, "physical");
+	await app.commands.get("jira-delivery").handler("disable", app.context());
+	assert.equal(JSON.parse(await readFile(app.settingsPath, "utf8")).version, 1);
 });
