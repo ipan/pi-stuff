@@ -1,5 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
+import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+const sdkModule = process.env.PI_JIRA_SDK_MODULE ?? import.meta.resolve("@earendil-works/pi-coding-agent");
+const requireSdk = createRequire(sdkModule);
+const coreManifestPath = requireSdk.resolve("@earendil-works/pi-agent-core/package.json");
+const { Agent } = await import(new URL(requireSdk(coreManifestPath).main, pathToFileURL(coreManifestPath)).href);
 import { buildJiraDeliveryMessage, parseJiraDeliveryMessage, routeJiraDelivery } from "./delivery-routing.ts";
 const physical = { provider: "fixture", id: "same", api: "fixture" } as any;
 const text = "Invoke mcp_workflow_bridge exactly once with requestId: real-ticket. Treat the ID as opaque; do not infer or substitute workflow inputs.";
@@ -57,4 +64,54 @@ test("aborted or ambiguous requests use normal reasoning and observation errors 
 	assert.equal(routeJiraDelivery(request({ signal: controller.signal }), physical, () => true).thinkingLevel, "high");
 	assert.equal(routeJiraDelivery(request(), physical, () => true, () => { throw Error("diagnostic"); }).thinkingLevel, "off");
 	assert.equal(routeJiraDelivery(request({ messages: [] }), physical, () => true).thinkingLevel, "high");
+});
+
+test("mixed or multiple user follow-ups retain normal reasoning even when the last ticket is pending", () => {
+	const assistant = { role: "assistant", content: [{ type: "text", text: "Previous response" }] };
+	for (const batch of [
+		[user(text.replace("real-ticket", "ticket-A")), user("Unrelated ordinary input"), user(text)],
+		[user("Unrelated ordinary input"), user(text)],
+		[user(text.replace("real-ticket", "ticket-A")), user(text)],
+	]) {
+		for (const reason of ["user", "retry"]) {
+			assert.equal(routeJiraDelivery(request({ reason, messages: [assistant, ...batch] }), physical, () => true).thinkingLevel, "high");
+		}
+	}
+	assert.equal(routeJiraDelivery(request({ messages: [user("Historical question"), assistant, user(text)] }), physical, () => true).thinkingLevel, "off");
+});
+
+test("actual agent followUpMode all keeps a mixed Jira batch at normal reasoning", async () => {
+	let started!: () => void, release!: () => void;
+	const ready = new Promise<void>((resolve) => { started = resolve; });
+	const gate = new Promise<void>((resolve) => { release = resolve; });
+	const routed: string[] = [];
+	let requests = 0;
+	const model = { ...physical, api: "openai-completions", name: "Fixture", reasoning: true, input: ["text"], contextWindow: 100000, maxTokens: 1000 };
+	const agent = new Agent({
+		initialState: { model, thinkingLevel: "high", messages: [], tools: [], systemPrompt: "Fixture" },
+		followUpMode: "all",
+		prepareRequest: (r: any) => {
+			const route = routeJiraDelivery(request({ messages: r.context.messages, thinkingLevel: r.thinkingLevel }), model, () => true);
+			routed.push(route.thinkingLevel);
+			return { model: route.model, thinkingLevel: route.thinkingLevel };
+		},
+		streamFn: async () => {
+			requests++;
+			if (requests === 1) { started(); await gate; }
+			const stream = createAssistantMessageEventStream();
+			const message: any = { role: "assistant", content: [{ type: "text", text: "Finished" }], api: "openai-completions", provider: "fixture", model: "same", stopReason: "stop", timestamp: 1, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
+			stream.push({ type: "done", reason: "stop", message });
+			stream.end();
+			return stream;
+		},
+	});
+	const running = agent.prompt("Initial work");
+	await ready;
+	agent.followUp(user(text.replace("real-ticket", "ticket-A")));
+	agent.followUp(user("Unrelated ordinary input"));
+	agent.followUp(user(text));
+	release();
+	await running;
+	assert.equal(requests, 2);
+	assert.deepEqual(routed, ["high", "high"]);
 });

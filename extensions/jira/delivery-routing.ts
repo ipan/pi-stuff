@@ -9,7 +9,12 @@ export function buildJiraDeliveryMessage(id: string): string {
 }
 
 export function parseJiraDeliveryMessage(messages: readonly Message[]): string | undefined {
-	const content = messages.findLast((message) => message.role === "user")?.content;
+	// Follow-up mode "all" can append several users to one model request.
+	// Only an unambiguous single-user segment after the last response qualifies.
+	const segment = messages.slice(messages.findLastIndex((message) => message.role === "assistant") + 1);
+	const users = segment.filter((message) => message.role === "user");
+	if (users.length !== 1) return undefined;
+	const content = users[0]?.content;
 	const text = typeof content === "string" ? content : Array.isArray(content) && content.length === 1 && content[0]?.type === "text" ? content[0].text : undefined;
 	if (!text?.startsWith(PREFIX) || !text.endsWith(SUFFIX)) return undefined;
 	const id = text.slice(PREFIX.length, -SUFFIX.length);
