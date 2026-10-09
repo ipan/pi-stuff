@@ -130,3 +130,38 @@ test("turns nested MCP isError results into safe workflow failures", async () =>
 	await assert.rejects(invoke(a, id, context), /MCP tool.*failed/i);
 	assert.equal(called, true);
 });
+
+test("execution milestones occur once and membership is scoped", async () => {
+	const a = api();
+	const bridge = installMcpWorkflowBridge(a.pi as any);
+	const events: any[] = [];
+	const h = bridge.register("jira", async (_request, e) => {
+		await e.call("mcp_read", {});
+		await e.call("mcp_read", {});
+	}, { onExecutionEvent: (event) => events.push(event) });
+	const id = h.enqueue({});
+	assert.equal(bridge.hasPending(id, "jira"), true);
+	assert.equal(bridge.hasPending(id, "other"), false);
+	await invoke(a, id, executionContext(["mcp_read"], async () => ({ result: { content: [] }, isError: false })));
+	assert.equal(bridge.hasPending(id, "jira"), false);
+	assert.deepEqual(events.map((e) => e.phase), ["started", "firstCall", "completed"]);
+	assert.ok(events.every((e) => e.id === id && Object.keys(e).length === 2));
+	await assert.rejects(invoke(a, id), /unknown|expired/);
+	assert.equal(events.length, 3);
+});
+
+test("observation cannot turn missing tools or cancellation into calls", async () => {
+	for (const abort of [false, true]) {
+		const a = api();
+		const bridge = installMcpWorkflowBridge(a.pi as any);
+		const events: string[] = [];
+		const id = bridge.register("jira", async (_r, e) => e.call("missing", {}), {
+			onExecutionEvent: ({ phase }) => { events.push(phase); throw new Error("observer"); },
+		}).enqueue({});
+		const controller = new AbortController();
+		if (abort) controller.abort();
+		await assert.rejects(invoke(a, id, executionContext([], async () => { throw new Error("must not call"); }), controller.signal));
+		assert.equal(events.includes("firstCall"), false);
+		if (!abort) assert.deepEqual(events, ["started", "failed"]);
+	}
+});
