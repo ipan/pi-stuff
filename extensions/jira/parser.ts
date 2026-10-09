@@ -1,7 +1,8 @@
 import type { ParsedJiraCommand } from "./types.ts";
 
 export const JIRA_HELP = [
-	"Jira work items via the configured twg site:",
+	"Jira work items through the configured Atlassian MCP server:",
+	"The server must be connected in /mcp; /jira uses a fixed MCP workflow request.",
 	"/jira PROJ-123                 View a work item",
 	"/jira search <natural-language request>",
 	"/jira create [PROJECT] <instruction>",

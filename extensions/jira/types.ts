@@ -45,8 +45,3 @@ export type UpdateDraftProposal = Omit<UpdateDraft, "key"> & { rationale: string
 export type CommentDraftProposal = { body: string; rationale: string };
 
 export type ModelJson = (prompt: string) => Promise<string>;
-
-export type TwgRunner = (
-	args: readonly string[],
-	options: { timeoutMs: number },
-) => Promise<{ stdout: string; stderr: string; exitCode: number }>;

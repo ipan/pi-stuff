@@ -26,17 +26,20 @@ Resources live in conventional directories and are declared in the `pi` key of
 - [`plan-mode`](extensions/plan-mode/) - session-scoped read-only planning and explicit plan export; see [Plan mode](#plan-mode).
 - [`review.ts`](extensions/review.ts) - `/review` reviews a pull request, branch, commit, uncommitted changes, or selected paths; `/end-review` returns from a review session. Originally authored by [Armin Ronacher](https://github.com/mitsuhiko) and imported from [agent-stuff](https://github.com/mitsuhiko/agent-stuff).
 - [`jira`](extensions/jira/) - `/jira` manages Jira Cloud work items through
-  the locally configured `twg` OAuth session. Use `/jira PROJ-123` to open a
-  scrollable TUI view (60% terminal height; mouse wheel scrolls the description,
-  Tab toggles additional fields in the dynamic footer, Esc closes it, and the
-  full Jira URL is clickable when supported); non-TUI modes use compact output.
-  Use `/jira search open bugs assigned to me` to generate and confirm JQL.
-  `/jira create PROJ <instruction>` drafts a task from the instruction and current
-  session; `/jira update PROJ-123 <instruction>` and `/jira comment PROJ-123
-  <instruction>` first read the issue, then offer a grounded draft to confirm,
-  edit, or cancel. `/jira create`, `/jira update PROJ-123`, and `/jira comment
-  PROJ-123` retain manual workflows. Every write requires final confirmation.
-  Run `twg login` if authentication is unavailable.
+  the configured Atlassian MCP server. Connect/sign in with `/mcp` first. The
+  deterministic `/jira` workflow is delivered through Pi's model/tool runtime
+  using an opaque one-time request ID; the model does not choose Jira operations
+  or authorize writes. Use `/jira PROJ-123` to open a scrollable TUI view (60%
+  terminal height; mouse wheel scrolls the description, Tab toggles additional
+  fields in the dynamic footer, Esc closes it, and the full Jira URL is clickable
+  when supported); non-TUI modes use compact output. Use `/jira search open bugs
+  assigned to me` to generate and confirm JQL. `/jira create PROJ <instruction>`
+  drafts a task from the instruction and current session; `/jira update PROJ-123
+  <instruction>` and `/jira comment PROJ-123 <instruction>` first read the issue,
+  then offer a grounded draft to confirm, edit, or cancel. `/jira create`,
+  `/jira update PROJ-123`, and `/jira comment PROJ-123` retain manual workflows.
+  Every write requires final confirmation. If the server is unavailable, check
+  its connection and sign-in state in `/mcp`.
 
 ### Plan mode
 
