@@ -176,3 +176,53 @@ test("selection failure never claims activation or deletes settings on disable",
 	await app.commands.get("jira-delivery").handler("disable", app.context());
 	assert.equal(JSON.parse(await readFile(app.settingsPath, "utf8")).version, 1);
 });
+
+test("two confirmed comments and a cancelled comment preserve the wrapper without replay or model reset", async (t) => {
+	const app = await setup(t);
+	await app.commands.get("jira-delivery").handler("enable", app.context());
+	const selectionCount = app.selections();
+	const wrapper = app.selected();
+	let confirmations = 0, writes = 0, calls = 0;
+	const ordering: string[] = [];
+	const tools = ["mcp__atlassian__getAccessibleAtlassianResources", "mcp__atlassian__addCommentToJiraIssue"].map((name) => ({ name }));
+	for (const approve of [true, true, false]) {
+		const commandCtx = { ...app.context(), isIdle: () => false };
+		await app.commands.get("jira").handler("comment PROJ-123", commandCtx);
+		const message = app.messages.at(-1)![0];
+		const route = wrapper.route({ reason: "user", thinkingLevel: "high", messages: [{ role: "user", content: message }] }, app.context());
+		assert.equal(route.model, app.physical);
+		assert.equal(route.thinkingLevel, "off");
+		const id = /requestId: ([\w-]+)/.exec(message)![1];
+		const context = { ...app.context(), mode: "rpc", tools,
+			ui: { ...ui(), editor: async () => "A confirmed comment", confirm: async () => { confirmations++; ordering.push("confirm"); return approve; } },
+			executeTool: async (name: string, args: any) => {
+				calls++;
+				if (name.endsWith("getAccessibleAtlassianResources")) return { result: { structuredContent: [{ id: "cloud", url: "https://example.atlassian.net" }] }, isError: false };
+				assert.equal(approve, true);
+				assert.equal(ordering.at(-1), "confirm");
+				assert.equal(args.issueIdOrKey, "PROJ-123");
+				assert.equal(args.commentBody, "A confirmed comment");
+				ordering.push("write"); writes++;
+				return { result: { structuredContent: { key: "PROJ-123" } }, isError: false };
+			},
+		};
+		await app.tools[0].execute("call", { requestId: id }, undefined, undefined, context);
+		await assert.rejects(app.tools[0].execute("replay", { requestId: id }, undefined, undefined, context), /unknown|expired/);
+		assert.equal(wrapper.route({ reason: "user", thinkingLevel: "high", messages: [{ role: "user", content: "Normal conversation" }] }, app.context()).thinkingLevel, "high");
+		assert.equal(app.selected(), wrapper);
+		assert.equal(app.selections(), selectionCount);
+		assert.equal(app.thinking(), "high");
+	}
+	assert.equal(writes, 2);
+	assert.equal(calls, 3);
+	assert.equal(confirmations, 3);
+	const notes: string[] = [];
+	await app.commands.get("jira-delivery").handler("timing", app.context((note) => notes.push(note)));
+	assert.match(notes.join("\n"), /initially busy.*2 samples/);
+	assert.match(notes.join("\n"), /unexecuted\/no-call: 1/);
+	assert.doesNotMatch(notes.join("\n"), /PROJ-123|A confirmed comment|requestId/);
+	await app.events.get("session_before_switch")?.({ reason: "resume" });
+	await app.commands.get("jira-delivery").handler("timing", app.context((note) => notes.push(note)));
+	assert.match(notes.at(-1)!, /retained: 0/);
+	await app.commands.get("jira-delivery").handler("timing reset", app.context());
+});

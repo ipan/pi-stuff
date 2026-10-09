@@ -7,26 +7,32 @@ import { installMcpWorkflowBridge } from "../lib/mcp-workflow-bridge.ts";
 import { createAtlassianClient } from "./atlassian-client.ts";
 import type { AtlassianSession } from "./client.ts";
 import { buildJiraDeliveryMessage } from "./delivery-routing.ts";
+import { DeliveryTimings } from "./delivery-timing.ts";
 import { DELIVERY_MODEL_ID, DELIVERY_PROVIDER, readDeliverySettings, registerJiraDeliveryModel, writeDeliverySettings, type DeliverySettings } from "./delivery-settings.ts";
 import { JIRA_HELP, parseJiraCommand } from "./parser.ts";
 import type { JiraUi } from "./prompts.ts";
 import { createJiraCommandHandler, recentJiraContext, type JiraWorkflowContext } from "./workflow.ts";
 
 type JiraRequest = { args: string; sessionContext: string };
-export async function registerJiraExtension(pi: ExtensionAPI, options: { settingsPath?: string } = {}): Promise<void> {
+export async function registerJiraExtension(pi: ExtensionAPI, options: { settingsPath?: string; now?: () => number } = {}): Promise<void> {
 	const settingsPath = options.settingsPath ?? join(homedir(), ".pi", "agent", "jira-delivery.json");
 	const session: AtlassianSession = { selected: undefined, clear() { this.selected = undefined; } };
 	const bridge = installMcpWorkflowBridge(pi);
+	const timings = new DeliveryTimings(options.now);
 	const integration = bridge.register<JiraRequest>("jira", async (request, execution) => {
 		const ctx = execution.context as unknown as JiraWorkflowContext;
 		const jira = createAtlassianClient(execution, ctx.ui as JiraUi, session);
 		await createJiraCommandHandler({ jira })(request.args, { ...ctx, preHandoffContext: request.sessionContext });
-	}, { onClear: () => session.clear() });
+	}, {
+		onClear: () => { session.clear(); timings.clear(); },
+		onTicketEvent: ({ id, phase }) => { if (phase === "expired" || phase === "cleared") timings.drop(id); },
+		onExecutionEvent: ({ id, phase }) => timings.mark(id, phase),
+	});
 
 	let settings: DeliverySettings | undefined;
 	let settingsError = false;
 	const registerWrapper = (configuration: DeliverySettings) => registerJiraDeliveryModel(pi, configuration, {
-		hasPending: (id) => bridge.hasPending(id, "jira"), onDelivery: () => {},
+		hasPending: (id) => bridge.hasPending(id, "jira"), onDelivery: (id) => timings.route(id),
 	});
 	try {
 		settings = await readDeliverySettings(settingsPath);
@@ -37,10 +43,12 @@ export async function registerJiraExtension(pi: ExtensionAPI, options: { setting
 	});
 
 	pi.registerCommand("jira-delivery", {
-		description: "Enable same-model Jira delivery with thinking off, or disable it.",
+		description: "Enable same-model Jira delivery, disable it, or inspect private latency timings.",
 		handler: async (args, ctx) => {
-			if (!ctx.isIdle()) { ctx.ui.notify("Wait for the current agent run before changing Jira delivery settings.", "error"); return; }
 			const action = args.trim();
+			if (action === "timing") { ctx.ui.notify(timings.summary()); return; }
+			if (action === "timing reset") { timings.clear(); ctx.ui.notify("Jira delivery timings reset."); return; }
+			if (!ctx.isIdle()) { ctx.ui.notify("Wait for the current agent run before changing Jira delivery settings.", "error"); return; }
 			try {
 				if (action === "enable") {
 					const physical = ctx.model;
@@ -77,7 +85,7 @@ export async function registerJiraExtension(pi: ExtensionAPI, options: { setting
 					pi.unregisterVirtualModel(DELIVERY_PROVIDER, DELIVERY_MODEL_ID);
 					settings = undefined;
 					ctx.ui.notify("Jira delivery disabled; using the physical model directly.");
-				} else ctx.ui.notify("Use /jira-delivery enable or /jira-delivery disable.");
+				} else ctx.ui.notify("Use /jira-delivery enable, disable, timing, or timing reset.");
 			} catch { ctx.ui.notify("Could not update Jira delivery settings. Check the settings file and model availability.", "error"); }
 		},
 	});
@@ -89,6 +97,7 @@ export async function registerJiraExtension(pi: ExtensionAPI, options: { setting
 			if (!ctx.hasUI) { ctx.ui.notify("The Jira command requires an interactive Pi UI.", "error"); return; }
 			if (parseJiraCommand(args).action === "help") { ctx.ui.notify(JIRA_HELP); return; }
 			const requestId = integration.enqueue({ args, sessionContext: recentJiraContext(ctx) });
+			timings.enqueue(requestId, typeof ctx.isIdle === "function" && !ctx.isIdle());
 			pi.sendUserMessage(buildJiraDeliveryMessage(requestId), { deliverAs: "followUp" });
 		},
 	});

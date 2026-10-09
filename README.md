@@ -41,6 +41,43 @@ Resources live in conventional directories and are declared in the `pi` key of
   Every write requires final confirmation. If the server is unavailable, check
   its connection and sign-in state in `/mcp`.
 
+### Faster Jira delivery
+
+On Pi 1.1.0, select your usual physical model and run `/jira-delivery enable`
+once in the session. This selects a wrapper around that **same model**, using
+thinking off only for verified pending Jira delivery requests. Ordinary turns
+keep your selected thinking level; Jira AI drafting keeps its existing low
+reasoning. You never need to reset `/model` after `/jira`.
+
+The target is stored in `~/.pi/agent/jira-delivery.json`. The wrapper definition
+is reloaded at startup; a resumed session restores its saved wrapper selection.
+A new session or manually selecting a physical model uses normal delivery until
+you enable the wrapper in that session. Other virtual routers cannot be wrapped.
+Use `/jira-delivery disable` to return to the configured physical model and
+remove the saved wrapper configuration. Setup changes require an idle agent;
+failed selection does not claim activation or delete configuration on disable.
+
+`/jira-delivery timing` reports bounded, session-local median dispatch wait,
+delivery latency, and setup overhead, grouped by whether the agent was initially
+busy. `/jira-delivery timing reset` clears measurements. No issue inputs, user
+identities, or request IDs appear in the report. Counts describe bridge deliveries
+reaching MCP, **not successful Jira writes**; no-call/cancelled and failed bridge
+runs are counted separately. Route-to-bridge timings are available only when the
+wrapper routed the delivery. Session changes and reload clear all measurements.
+
+This still requires a model round trip. Thinking levels are clamped to model
+capabilities, and busy runs, large context, and provider latency can still delay
+Jira. No measured speedup is claimed yet. MCP confirmations and replay protection
+are unchanged.
+
+SDK embedders must create services with `createAgentSessionServices()` before
+`createAgentSessionFromServices()` so factory-registered virtual models exist
+before saved model selection is restored, as in Pi's CLI. The plain SDK shortcut
+can register them too late. To run the SDK resume test against a current Pi when
+local peer dependencies are older, set `PI_JIRA_SDK_MODULE` to that installation's
+`@earendil-works/pi-coding-agent/dist/index.js`; otherwise the test uses local
+peer dependencies.
+
 ### Plan mode
 
 Load `extensions/plan-mode/index.ts` (or install this package) and use `/plan`, `/plan on`, `/plan off`, or `Ctrl+Shift+P` to control the session-scoped mode. Start a session in it with `pi --plan`.
