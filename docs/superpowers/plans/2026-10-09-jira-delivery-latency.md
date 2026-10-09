@@ -40,11 +40,11 @@
 
 **Interfaces:** Add `WorkflowRegistry.hasPending(id: string, integration: string): boolean`, exposed as the same method on the installed bridge. Extend registration options with `onTicketEvent?: (event: { id: string; phase: 'enqueued' | 'consumed' | 'expired' | 'cleared' }) => void`. Extend bridge registration with `onExecutionEvent?: (event: { id: string; phase: 'started' | 'firstCall' | 'completed' | 'failed' }) => void`. Observers receive no input payload. Observer failures must never fail a workflow or skip deletion/cleanup. `firstCall` means the first actual nested executeTool invocation, not an attempted unavailable call.
 
-- [ ] **Step 1: Add failing tests** named `inspection preserves single consumption`, `inspection rejects foreign expired and cleared tickets`, `observer errors do not change execution`, and `execution milestones occur once`. Assert the five-minute expiry boundary, replay rejection, missing-tool failure, no firstCall on early cancellation, and lifecycle invalidation during a nested call.
-- [ ] **Step 2: Run** `node --test extensions/lib/mcp-workflow-registry.test.ts extensions/lib/mcp-workflow-bridge.test.ts`; expect new API assertions to fail.
-- [ ] **Step 3: Implement interfaces** in the registry and bridge without changing TTL 300000 ms, capacity 32, concurrency policy, or permission/error checks. Do not expose pending payloads. Dispatch clear/expiry observations before dropping private timing references; keep observers synchronous and guarded.
-- [ ] **Step 4: Run** the same tests; require zero failures and unchanged single-use behavior.
-- [ ] **Step 5: Commit** as `feat: expose safe MCP workflow delivery observations`.
+- [x] **Step 1: Add failing tests** named `inspection preserves single consumption`, `inspection rejects foreign expired and cleared tickets`, `observer errors do not change execution`, and `execution milestones occur once`. Assert the five-minute expiry boundary, replay rejection, missing-tool failure, no firstCall on early cancellation, and lifecycle invalidation during a nested call.
+- [x] **Step 2: Run** `node --test extensions/lib/mcp-workflow-registry.test.ts extensions/lib/mcp-workflow-bridge.test.ts`; expect new API assertions to fail.
+- [x] **Step 3: Implement interfaces** in the registry and bridge without changing TTL 300000 ms, capacity 32, concurrency policy, or permission/error checks. Do not expose pending payloads. Dispatch clear/expiry observations before dropping private timing references; keep observers synchronous and guarded.
+- [x] **Step 4: Run** the same tests; require zero failures and unchanged single-use behavior.
+- [x] **Step 5: Commit** as `feat: expose safe MCP workflow delivery observations`.
 
 ### Task 2: Verified same-model routing
 
@@ -52,11 +52,11 @@
 
 **Decision:** Only reasons `user` and `retry` qualify. Request signal must not be aborted. Require exact fixed message shape plus pending Jira ownership; reject extra text/blocks. Always return the bound physical target. Return `thinkingLevel: 'off'` only for verified delivery; otherwise return `request.thinkingLevel`. Never use previous/failed thinking as the normal preference because it may be the delivery's off value. No router state or transcript rewriting is needed.
 
-- [ ] **Step 1: Add failing pure tests** for valid pending delivery, forged text, foreign ticket, expired/consumed ticket, extra blocks, newest unrelated user message, aborted request, continuation, retry before/after consumption, and direct drafting. Assert physical model identity is unchanged and normal `high` returns after a delivery `off`; direct request with `low` stays low. Classification never calls consume or a Jira tool.
-- [ ] **Step 2: Run** `node --test extensions/jira/delivery-routing.test.ts`; expect missing module/new function failures.
-- [ ] **Step 3: Implement routing helper** and message builder. Diagnostic callback runs only for a qualifying route and cannot change its result if it throws.
-- [ ] **Step 4: Run** routing plus registry/bridge tests; require zero failures.
-- [ ] **Step 5: Commit** as `feat: route verified Jira delivery with reasoning off`.
+- [x] **Step 1: Add failing pure tests** for valid pending delivery, forged text, foreign ticket, expired/consumed ticket, extra blocks, newest unrelated user message, aborted request, continuation, retry before/after consumption, and direct drafting. Assert physical model identity is unchanged and normal `high` returns after a delivery `off`; direct request with `low` stays low. Classification never calls consume or a Jira tool.
+- [x] **Step 2: Run** `node --test extensions/jira/delivery-routing.test.ts`; expect missing module/new function failures.
+- [x] **Step 3: Implement routing helper** and message builder. Diagnostic callback runs only for a qualifying route and cannot change its result if it throws.
+- [x] **Step 4: Run** routing plus registry/bridge tests; require zero failures.
+- [x] **Step 5: Commit** as `feat: route verified Jira delivery with reasoning off`.
 
 ### Task 3: Durable opt-in wrapper and one-time activation
 
@@ -66,11 +66,11 @@
 
 Add `/jira-delivery enable` for one-time setup: capture the currently selected physical model and capability metadata, persist config, register wrapper, then select it through `pi.setModel`. Preserve current thinking through `pi.getThinkingLevel`/`setThinkingLevel` at this explicit setup boundary only. If setModel returns false, report activation failure; do not claim enabled selection. If already on this wrapper, enable is idempotent. Reject other virtual models with an actionable instruction to select a physical model first. `/jira-delivery disable` explicitly selects the configured physical model, preserves thinking, removes settings only after successful selection, and unregisters wrapper. These setup commands are user-requested selection changes, not temporary changes during Jira execution.
 
-- [ ] **Step 1: Add failing settings/entrypoint tests** for valid config, absent/malformed/oversized config, atomic write failure, startup registration before factory resolves, saved selection reload, enable/disable idempotence, missing target, another virtual target, failed authentication/selection, and physical model manually selected later. Verify Jira itself never calls setModel or setThinkingLevel.
-- [ ] **Step 2: Run** `node --test extensions/jira/delivery-settings.test.ts extensions/jira/jira-entrypoint.test.ts`; expect new registration/commands to fail.
-- [ ] **Step 3: Implement settings, registration and commands** with the Task 2 route helper, Task 1 pending inspection, and safe config error messages. Document one-time `/jira-delivery enable` as the convenient wrapper selection; never require `/model` after a Jira command. Do not edit Pi's global settings file. Use test-injected paths to avoid altering real user settings.
-- [ ] **Step 4: Verify through a minimal Pi SDK/resource-loader test** that factory registration precedes saved model restoration. If the public lifecycle cannot satisfy this, stop and report the exact blocker rather than adding private runner hooks. Run settings, routing and entrypoint tests with zero failures.
-- [ ] **Step 5: Commit** as `feat: persist opt-in same-model Jira delivery wrapper`.
+- [x] **Step 1: Add failing settings/entrypoint tests** for valid config, absent/malformed/oversized config, atomic write failure, startup registration before factory resolves, saved selection reload, enable/disable idempotence, missing target, another virtual target, failed authentication/selection, and physical model manually selected later. Verify Jira itself never calls setModel or setThinkingLevel.
+- [x] **Step 2: Run** `node --test extensions/jira/delivery-settings.test.ts extensions/jira/jira-entrypoint.test.ts`; expect new registration/commands to fail.
+- [x] **Step 3: Implement settings, registration and commands** with the Task 2 route helper, Task 1 pending inspection, and safe config error messages. Document one-time `/jira-delivery enable` as the convenient wrapper selection; never require `/model` after a Jira command. Do not edit Pi's global settings file. Use test-injected paths to avoid altering real user settings.
+- [x] **Step 4: Verify through a minimal Pi SDK/resource-loader test** that factory registration precedes saved model restoration. If the public lifecycle cannot satisfy this, stop and report the exact blocker rather than adding private runner hooks. Run settings, routing and entrypoint tests with zero failures.
+- [x] **Step 5: Commit** as `feat: persist opt-in same-model Jira delivery wrapper`.
 
 ### Task 4: Bounded timings, regression gate and documentation
 
@@ -78,12 +78,12 @@ Add `/jira-delivery enable` for one-time setup: capture the currently selected p
 
 **Decision:** Diagnostics are opt-in on `/jira-delivery timing` (and reset via `/jira-delivery timing reset`), with count and median milliseconds per interval. Name enqueue→route `dispatch wait`, not exact queue time; separate initially busy/idle groups. Route→bridge is delivery latency; bridge→first actual nested call is setup overhead. A warm cache/no metadata workflow with no nested call has no first-call interval, not zero. Hook private timestamps into the entrypoint/route and neutral Task 1 observer callbacks; no awaited work in routing or nested-call dispatch.
 
-- [ ] **Step 1: Add failing fake-clock tests** asserting intervals for known times, retry timestamp stability, zero duration validity, expiry/clear/cancel/error behavior, record caps, no-call behavior, busy grouping, and redaction. Extend entrypoint end-to-end tests: enable once, execute two Jira workflows with a normal turn between them; selected wrapper and normal thinking never require restoration, writes still occur only after confirmation once.
-- [ ] **Step 2: Run** `node --test extensions/jira/delivery-timing.test.ts extensions/jira/jira-entrypoint.test.ts`; expect new diagnostics/tests to fail.
-- [ ] **Step 3: Implement timing and update README** with setup, fixed physical target, preserved drafting behavior, disable/diagnostics commands, resume behavior, model capability clamping, and the remaining busy-queue/context/provider latency. Do not promise measured speedups.
-- [ ] **Step 4: Discover all extension test files** using `rg --files extensions | rg '\.test\.(ts|mjs)$'` and run Node tests against that explicit list. Record unrelated baseline failures rather than dropping them. Also run the focused Jira/bridge suite and `git diff --check`; require zero regressions. No live Jira writes. An optional live-read timing comparison requires separate authorization; otherwise report speedup unmeasured.
-- [ ] **Step 5: Commit** as `feat: add private Jira delivery latency diagnostics`.
-- [ ] **Step 6: Obtain independent whole-branch review** using the chosen execution method; export exact committed diffs for read-only reviewers. Address evidenced findings and rerun gates. Report test results and limitations, then ask how to integrate the branch.
+- [x] **Step 1: Add failing fake-clock tests** asserting intervals for known times, retry timestamp stability, zero duration validity, expiry/clear/cancel/error behavior, record caps, no-call behavior, busy grouping, and redaction. Extend entrypoint end-to-end tests: enable once, execute two Jira workflows with a normal turn between them; selected wrapper and normal thinking never require restoration, writes still occur only after confirmation once.
+- [x] **Step 2: Run** `node --test extensions/jira/delivery-timing.test.ts extensions/jira/jira-entrypoint.test.ts`; expect new diagnostics/tests to fail.
+- [x] **Step 3: Implement timing and update README** with setup, fixed physical target, preserved drafting behavior, disable/diagnostics commands, resume behavior, model capability clamping, and the remaining busy-queue/context/provider latency. Do not promise measured speedups.
+- [x] **Step 4: Discover all extension test files** using `rg --files extensions | rg '\.test\.(ts|mjs)$'` and run Node tests against that explicit list. Record unrelated baseline failures rather than dropping them. Also run the focused Jira/bridge suite and `git diff --check`; require zero regressions. No live Jira writes. An optional live-read timing comparison requires separate authorization; otherwise report speedup unmeasured.
+- [x] **Step 5: Commit** as `feat: add private Jira delivery latency diagnostics`.
+- [x] **Step 6: Obtain independent whole-branch review** using the chosen execution method; export exact committed diffs for read-only reviewers. Address evidenced findings and rerun gates. Report test results and limitations, then ask how to integrate the branch.
 
 ## Plan self-review
 

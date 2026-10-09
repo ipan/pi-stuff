@@ -62,8 +62,9 @@ delivery latency, and setup overhead, grouped by whether the agent was initially
 busy. `/jira-delivery timing reset` clears measurements. No issue inputs, user
 identities, or request IDs appear in the report. Counts describe bridge deliveries
 reaching MCP, **not successful Jira writes**; no-call/cancelled and failed bridge
-runs are counted separately. Route-to-bridge timings are available only when the
-wrapper routed the delivery. Session changes and reload clear all measurements.
+runs are counted separately. Aborting the model before bridge invocation can leave
+a timing record pending until its five-minute expiry, reset, or session change.
+Route-to-bridge timings are available only when the wrapper routed the delivery. Session changes and reload clear all measurements.
 
 This still requires a model round trip. Thinking levels are clamped to model
 capabilities, and busy runs, large context, and provider latency can still delay
