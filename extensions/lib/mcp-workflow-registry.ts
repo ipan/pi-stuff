@@ -3,6 +3,7 @@ import type { McpExecution } from "./mcp-execution.ts";
 
 export type WorkflowHandle<T> = { enqueue(request: T): string };
 type Workflow<T> = (request: T, execution: McpExecution) => Promise<void>;
+type RegistrationOptions = { onClear?: () => void };
 type Ticket = { integration: string; request: unknown; expiresAt: number };
 const TTL_MS = 5 * 60_000;
 const MAX_PENDING = 32;
@@ -10,6 +11,7 @@ const MAX_PENDING = 32;
 export class WorkflowRegistry {
 	private readonly workflows = new Map<string, Workflow<unknown>>();
 	private readonly pending = new Map<string, Ticket>();
+	private readonly cleanup = new Map<string, () => void>();
 	private readonly now: () => number;
 	private readonly id: () => string;
 
@@ -18,10 +20,11 @@ export class WorkflowRegistry {
 		this.id = options.id ?? randomUUID;
 	}
 
-	register<T>(name: string, run: Workflow<T>): WorkflowHandle<T> {
+	register<T>(name: string, run: Workflow<T>, options: RegistrationOptions = {}): WorkflowHandle<T> {
 		if (!name.trim()) throw new Error("Workflow name must not be empty.");
 		if (this.workflows.has(name)) throw new Error(`Workflow '${name}' is already registered.`);
 		this.workflows.set(name, run as Workflow<unknown>);
+		if (options.onClear) this.cleanup.set(name, options.onClear);
 		return { enqueue: (request) => this.enqueue(name, request) };
 	}
 
@@ -37,6 +40,7 @@ export class WorkflowRegistry {
 
 	clear(): void {
 		this.pending.clear();
+		for (const reset of this.cleanup.values()) reset();
 	}
 
 	private enqueue<T>(integration: string, request: T): string {
