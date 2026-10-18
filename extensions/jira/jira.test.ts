@@ -49,6 +49,17 @@ test("renders selected compact view fields", () => {
 	for (const expected of ["PROJ-123", "Ship Jira command", "Sprint 42", "Reporter: Lin", "Resolution: Done", "cli, jira"]) assert.match(text, new RegExp(expected));
 });
 
+test("removes non-renderable custom tags while preserving their text", () => {
+	const view = parseViewResult({ data: [{
+		key: "IRS-66734", summary: "Non-renderable tags",
+		description: 'Hi <custom data-type="mention" data-id="id-0">@Chenxi Chen</custom>',
+		comment: { comments: [{ author: { displayName: "Kiran Bankar" }, body: 'CC: <custom data-type="mention" data-id="id-1">@Ivan Pan</custom>' }] },
+	}] });
+	assert.equal(view.description, "Hi @Chenxi Chen");
+	assert.equal(view.comments[0]?.body, "CC: @Ivan Pan");
+	assert.doesNotMatch(`${view.description} ${view.comments[0]?.body}`, /<custom|<\/?[a-z]+\b/iu);
+});
+
 test("converts Jira mentions to plain @name text and preserves Markdown links", () => {
 	const view = parseViewResult({ data: [{
 		key: "PROJ-123", summary: "Mentions", description: { type: "doc", content: [{ type: "paragraph", content: [

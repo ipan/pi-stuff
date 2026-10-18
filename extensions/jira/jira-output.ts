@@ -34,7 +34,7 @@ function valid(item: Item): Item {
 	return item;
 }
 function description(value: unknown): string {
-	if (typeof value === "string") return value;
+	if (typeof value === "string") return value.replace(/<\/?[\w:-]+(?:\s[^<>]*?)?\s*\/?>/gu, "");
 	const node = record(value);
 	if (!node) return "";
 	const type = typeof node.type === "string" ? node.type : "";
