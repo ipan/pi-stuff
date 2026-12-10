@@ -14,6 +14,10 @@ Resources live in conventional directories and are declared in the `pi` key of
 - `prompts/` - prompt command templates (`*.md`)
 - `themes/` - theme definitions (`*.json`)
 
+## Bootstrap
+
+On a new machine, run `scripts/bootstrap.sh`. It installs this package, superpowers, diagram-design, and toolsmith with `pi install`, then installs the roborev skills into `~/.agents/skills` if the `roborev` CLI is present.
+
 ## Extensions
 
 - [`btw.ts`](extensions/btw.ts) - `/btw` opens a separate, context-aware side-chat overlay for focused questions, planning, debugging, and quick exploration. `/btw-edit` enables file editing only for an explicitly requested change; the side thread can be summarized back into the main conversation.
