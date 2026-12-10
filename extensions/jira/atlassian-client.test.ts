@@ -91,65 +91,14 @@ test("searches with JQL, bounds visible results to twenty and accepts empty succ
 	await assert.rejects(createAtlassianClient(malformed.execution, malformed.execution.context.ui, session(site)).search("project = P"), /malformed/i);
 });
 
-test("maps create fields and resolves assignee IDs without guessing or dropping invalid values", async () => {
-	const mock = mcp({
-		mcp__atlassian__lookupJiraAccountId: { users: [{ accountId: "ada-id", displayName: "Ada Lovelace" }] },
-		mcp__atlassian__createJiraIssue: { key: "P-99", fields: { summary: "New" } },
-	});
-	const client = createAtlassianClient(mock.execution, mock.execution.context.ui, session(site));
-	const result = await client.create({ project: "PROJ", type: "Task", summary: "New", description: "Body", parent: "P-1", assignee: "Ada Lovelace", priority: "High", labels: "one, two", rationale: "do not send" } as any);
-	assert.deepEqual(mock.calls[1], ["mcp__atlassian__createJiraIssue", {
-		cloudId: "cloud-1", projectKey: "PROJ", issueTypeName: "Task", summary: "New", description: "Body", contentFormat: "markdown", parent: "P-1", assignee_account_id: "ada-id", additional_fields: { priority: { name: "High" }, labels: ["one", "two"] }, responseContentFormat: "markdown",
-	}]);
-	assert.equal((result as any).data.item.key, "P-99");
-	assert.equal((result as any).data.item.summary, "New");
-});
-
-test("requires explicit selection for ambiguous assignees and supports the current user", async () => {
-	let options: string[] = [];
-	const ui = { select: async (_title: string, values: string[]) => { options = values; return values[1]; } };
-	const mock = mcp({
-		mcp__atlassian__lookupJiraAccountId: { users: [{ accountId: "ada-1", displayName: "Ada" }, { accountId: "ada-2", displayName: "Ada" }] },
-		mcp__atlassian__atlassianUserInfo: { accountId: "self-id" },
-		mcp__atlassian__createJiraIssue: { key: "P-1", fields: {} },
-	});
-	const client = createAtlassianClient(mock.execution, ui, session(site));
-	await client.create({ project: "P", type: "Task", summary: "A", description: "D", assignee: "Ada" });
-	assert.equal(options.length, 2);
-	assert.equal(mock.calls[1][1].assignee_account_id, "ada-2");
-	await client.create({ project: "P", type: "Task", summary: "B", description: "D", assignee: "me" });
-	assert.ok(mock.calls.some(([name]) => name === "mcp__atlassian__atlassianUserInfo"));
-	assert.equal(mock.calls.at(-1)?.[1].assignee_account_id, "self-id");
-});
-
-test("rejects ambiguous assignee cancellation and unsupported sprint before any update", async () => {
-	const ui = { select: async () => undefined };
-	const ambiguous = mcp({ mcp__atlassian__lookupJiraAccountId: { users: [{ accountId: "a", displayName: "Ada" }, { accountId: "b", displayName: "Ada" }] }, mcp__atlassian__createJiraIssue: { key: "P-1" } });
-	await assert.rejects(createAtlassianClient(ambiguous.execution, ui, session(site)).create({ project: "P", type: "Task", summary: "A", description: "D", assignee: "Ada" }), /cancel/i);
-	assert.equal(ambiguous.calls.some(([name]) => name === "mcp__atlassian__createJiraIssue"), false);
-	const sprint = mcp({ mcp__atlassian__getJiraIssue: { key: "P-1", fields: { project: { key: "P" }, issuetype: { id: "3" } } }, mcp__atlassian__getJiraIssueTypeMetaWithFields: { fields: [] }, mcp__atlassian__editJiraIssue: { key: "P-1" } });
-	await assert.rejects(createAtlassianClient(sprint.execution, sprint.execution.context.ui, session(site)).update({ key: "P-1", sprint: "Sprint 1", summary: "Changed" }), /Sprint updates are unavailable/i);
-	assert.equal(sprint.calls.some(([name]) => name === "mcp__atlassian__editJiraIssue"), false);
-	assert.equal(sprint.calls.some(([name]) => name === "mcp__atlassian__getJiraIssueTypeMetaWithFields"), true);
-});
-
-test("rejects unknown fields before any mutation", async () => {
-	const mock = mcp({ mcp__atlassian__createJiraIssue: { key: "P-1" }, mcp__atlassian__editJiraIssue: { key: "P-1" } });
-	const client = createAtlassianClient(mock.execution, mock.execution.context.ui, session(site));
-	await assert.rejects(client.create({ project: "P", type: "Task", summary: "A", description: "D", privateField: "x" } as any), /Unsupported Jira field/);
-	await assert.rejects(client.update({ key: "P-1", transition: "Done" } as any), /Unsupported Jira field/);
-	assert.equal(mock.calls.length, 0);
-});
-
-test("maps validated updates and comments exactly once", async () => {
-	const mock = mcp({
-		mcp__atlassian__editJiraIssue: { key: "P-1", fields: { summary: "Changed" } },
-		mcp__atlassian__addCommentToJiraIssue: { id: "comment-1" },
-	});
-	const client = createAtlassianClient(mock.execution, mock.execution.context.ui, session(site));
-	await client.update({ key: "P-1", summary: "Changed", description: "Details", priority: "High" });
-	assert.deepEqual(mock.calls[0], ["mcp__atlassian__editJiraIssue", { cloudId: "cloud-1", issueIdOrKey: "P-1", fields: { summary: "Changed", description: "Details", priority: { name: "High" } }, contentFormat: "markdown", responseContentFormat: "markdown" }]);
-	await client.comment("P-1", "A note");
-	assert.deepEqual(mock.calls[1], ["mcp__atlassian__addCommentToJiraIssue", { cloudId: "cloud-1", issueIdOrKey: "P-1", commentBody: "A note", contentFormat: "markdown", responseContentFormat: "markdown" }]);
+test("exposes only view and search and fails clearly without their tools", async (t) => {
+	const mock = mcp({ mcp__atlassian__getAccessibleAtlassianResources: [site] });
+	const client = createAtlassianClient(mock.execution, mock.execution.context.ui, session(site)) as any;
+	assert.equal(client.create, undefined);
+	assert.equal(client.update, undefined);
+	assert.equal(client.comment, undefined);
+	const missing = mcp({});
+	await assert.rejects(createAtlassianClient(missing.execution, missing.execution.context.ui, session(site)).view("P-1"), /getJiraIssue/);
+	await assert.rejects(createAtlassianClient(missing.execution, missing.execution.context.ui, session(site)).search("project = P"), /searchJiraIssuesUsingJql/);
 	assert.match(formatViewResult({ data: { item: { key: "P-1", summary: "S" } } }), /P-1: S/);
 });
