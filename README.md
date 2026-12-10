@@ -25,45 +25,20 @@ Resources live in conventional directories and are declared in the `pi` key of
   closes.
 - [`plan-mode`](extensions/plan-mode/) - session-scoped read-only planning and explicit plan export; see [Plan mode](#plan-mode).
 - [`review.ts`](extensions/review.ts) - `/review` reviews a pull request, branch, commit, uncommitted changes, or selected paths; `/end-review` returns from a review session. Originally authored by [Armin Ronacher](https://github.com/mitsuhiko) and imported from [agent-stuff](https://github.com/mitsuhiko/agent-stuff).
-- [`jira`](extensions/jira/) - `/jira` manages Jira Cloud work items through
-  the configured Atlassian MCP server. Connect/sign in with `/mcp` first. The
-  deterministic `/jira` workflow is delivered through Pi's model/tool runtime
-  using an opaque one-time request ID; the model does not choose Jira operations
-  or authorize writes. Use `/jira PROJ-123` to open a scrollable TUI view (60%
-  terminal height; mouse wheel scrolls the description, Tab toggles additional
-  fields in the dynamic footer, Esc closes it, and the full Jira URL is clickable
-  when supported); non-TUI modes use compact output. Use `/jira search open bugs
-  assigned to me` to generate and confirm JQL. `/jira create PROJ <instruction>`
-  drafts a task from the instruction and current session; `/jira update PROJ-123
-  <instruction>` and `/jira comment PROJ-123 <instruction>` first read the issue,
-  then offer a grounded draft to confirm, edit, or cancel. `/jira create`,
-  `/jira update PROJ-123`, and `/jira comment PROJ-123` retain manual workflows.
-  Every write requires final confirmation. If the server is unavailable, check
-  its connection and sign-in state in `/mcp`.
+- [`jira`](extensions/jira/) - `/jira` views Jira Cloud work items through
+  the configured Atlassian MCP server (read-only). Connect/sign in with `/mcp`
+  first. The deterministic `/jira` workflow is delivered through Pi's
+  model/tool runtime using an opaque one-time request ID; the model does not
+  choose Jira operations. Use `/jira PROJ-123` to open a scrollable TUI view
+  (60% terminal height; mouse wheel scrolls the description, Tab toggles
+  additional fields in the dynamic footer, Esc closes it, and the full Jira URL
+  is clickable when supported); non-TUI modes use compact output. Use
+  `/jira search open bugs assigned to me` to generate and confirm JQL. If the
+  server is unavailable, check its connection and sign-in state in `/mcp`.
 
 ### Faster Jira delivery
 
-On Pi 1.1.0, select your usual physical model and run `/jira-delivery enable`
-once in the session. This selects a wrapper around that **same model**, using
-thinking off only for verified pending Jira delivery requests. Ordinary turns
-keep your selected thinking level; Jira AI drafting keeps its existing low
-reasoning. You never need to reset `/model` after `/jira`.
-
-The target is stored in `~/.pi/agent/jira-delivery.json`. The wrapper definition
-is reloaded at startup; a resumed session restores its saved wrapper selection.
-A new session or manually selecting a physical model uses normal delivery until
-you enable the wrapper in that session. Other virtual routers cannot be wrapped.
-Use `/jira-delivery disable` to return to the configured physical model and
-remove the saved wrapper configuration. Setup changes require an idle agent;
-failed selection does not claim activation or delete configuration on disable.
-
-`/jira-delivery timing` reports bounded, session-local median dispatch wait,
-delivery latency, and setup overhead, grouped by whether the agent was initially
-busy. `/jira-delivery timing reset` clears measurements. No issue inputs, user
-identities, or request IDs appear in the report. Counts describe bridge deliveries
-reaching MCP, **not successful Jira writes**; no-call/cancelled and failed bridge
-runs are counted separately. Aborting the model before bridge invocation can leave
-a timing record pending until its five-minute expiry, reset, or session change.
+Removed. The extension is view-only; no virtual model is registered.
 Route-to-bridge timings are available only when the wrapper routed the delivery. Session changes and reload clear all measurements.
 
 This still requires a model round trip. Thinking levels are clamped to model
