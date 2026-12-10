@@ -102,7 +102,3 @@ export function formatSearchResult(payload: unknown): string {
 	const results = items(payload); if (!results.length) return "No Jira work items found.";
 	return results.map((raw) => { const item = valid(raw); return `${field(item, "key")}: ${field(item, "summary")} · ${field(item, "status")} · ${field(item, "assignee")} · ${field(item, "updated")}`; }).join("\n");
 }
-export function formatMutationResult(action: "create" | "update" | "comment" | "assign", payload: unknown): string {
-	const item = items(payload)[0]; const key = item ? field(item, "key") : "work item";
-	return `${({ create: "Created", update: "Updated", comment: "Commented on", assign: "Assigned" } as const)[action]} ${key}.`;
-}

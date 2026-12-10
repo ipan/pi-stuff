@@ -36,23 +36,9 @@ Resources live in conventional directories and are declared in the `pi` key of
   `/jira search open bugs assigned to me` to generate and confirm JQL. If the
   server is unavailable, check its connection and sign-in state in `/mcp`.
 
-### Faster Jira delivery
-
-Removed. The extension is view-only; no virtual model is registered.
-Route-to-bridge timings are available only when the wrapper routed the delivery. Session changes and reload clear all measurements.
-
-This still requires a model round trip. Thinking levels are clamped to model
-capabilities, and busy runs, large context, and provider latency can still delay
-Jira. No measured speedup is claimed yet. MCP confirmations and replay protection
-are unchanged.
-
-SDK embedders must create services with `createAgentSessionServices()` before
-`createAgentSessionFromServices()` so factory-registered virtual models exist
-before saved model selection is restored, as in Pi's CLI. The plain SDK shortcut
-can register them too late. To run the SDK resume test against a current Pi when
-local peer dependencies are older, set `PI_JIRA_SDK_MODULE` to that installation's
-`@earendil-works/pi-coding-agent/dist/index.js`; otherwise the test uses local
-peer dependencies.
+  If Jira delivery is enabled in an older version, run `/jira-delivery disable`
+  before upgrading to restore your underlying model. The read-only extension
+  no longer registers the Jira delivery model or command.
 
 ### Plan mode
 
