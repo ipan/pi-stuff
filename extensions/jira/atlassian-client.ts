@@ -1,5 +1,5 @@
 import type { McpExecution } from "../lib/mcp-execution.ts";
-import type { JiraUi } from "./prompts.ts";
+import type { JiraUi } from "./types.ts";
 import { JiraClientError } from "./client.ts";
 import type { AtlassianSession, AtlassianSite, JiraClient } from "./client.ts";
 import { normalizeIssue, normalizeSearch, unwrapMcpResult } from "./atlassian-results.ts";
