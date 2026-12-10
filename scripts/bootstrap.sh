@@ -20,15 +20,23 @@ for pkg in "${packages[@]}"; do
 done
 
 # roborev skills are not a Pi package; the roborev CLI installs them itself.
+# Official install paths (https://roborev.io/docs/installation/):
+# macOS -> Homebrew core; Linux -> install script (~/.local/bin).
 if ! command -v roborev >/dev/null; then
   echo "roborev is not installed."
-  if command -v brew >/dev/null && [[ -t 0 ]]; then
-    read -r -p "Install it with 'brew install kenn-io/tap/roborev'? [y/N] " answer
+  if [[ "$(uname -s)" == "Darwin" ]] && command -v brew >/dev/null; then
+    install_cmd='brew install roborev'
+  else
+    install_cmd='curl -fsSL https://roborev.io/install.sh | bash'
+  fi
+  if [[ -t 0 ]]; then
+    read -r -p "Install it with '$install_cmd'? [y/N] " answer
     if [[ "$answer" =~ ^[Yy]$ ]]; then
-      brew install kenn-io/tap/roborev
+      bash -c "$install_cmd"
+      export PATH="$HOME/.local/bin:$PATH"
     fi
   else
-    echo "Install it manually (brew install kenn-io/tap/roborev), then re-run." >&2
+    echo "Install it manually ($install_cmd), then re-run." >&2
   fi
 fi
 
