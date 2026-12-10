@@ -2,12 +2,9 @@ import type { ParsedJiraCommand } from "./types.ts";
 
 export const JIRA_HELP = [
 	"Jira work items through the configured Atlassian MCP server:",
-	"The server must be connected in /mcp; /jira uses a fixed MCP workflow request.",
+	"The server must be connected in /mcp.",
 	"/jira PROJ-123                 View a work item",
 	"/jira search <natural-language request>",
-	"/jira create [PROJECT] <instruction>",
-	"/jira update [PROJ-123] <instruction>",
-	"/jira comment [PROJ-123] <instruction>",
 ].join("\n");
 
 export function isIssueKey(value: string): boolean {
@@ -36,22 +33,6 @@ export function parseJiraCommand(args: string): ParsedJiraCommand {
 		}
 		case "search":
 			return value ? { action: "search", text: value } : { action: "help" };
-		case "create": {
-			if (!value) return { action: "create" };
-			const [first, ...rest] = value.split(/\s+/u);
-			const instruction = rest.join(" ").trim();
-			if (/^[A-Z][A-Z0-9]+$/u.test(first)) return { action: "create", project: first, ...(instruction ? { instruction } : {}) };
-			return { action: "create", instruction: value };
-		}
-		case "update":
-		case "comment": {
-			if (!value) return { action: verb };
-			const [first, ...rest] = value.split(/\s+/u);
-			const key = normalizedIssueKey(first);
-			if (!key) return { action: "help" };
-			const instruction = rest.join(" ").trim();
-			return { action: verb, key, ...(instruction ? { instruction } : {}) };
-		}
 		default:
 			return { action: "help" };
 	}
