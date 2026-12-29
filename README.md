@@ -23,6 +23,7 @@ On a new machine, run `scripts/bootstrap.sh`. It installs this package, superpow
 
 - [`btw.ts`](extensions/btw.ts) - `/btw` opens a separate, context-aware side-chat overlay for focused questions, planning, debugging, and quick exploration. `/btw-edit` enables file editing only for an explicitly requested change; the side thread can be summarized back into the main conversation.
 - [`token-rate.ts`](extensions/token-rate.ts) - replaces the built-in footer: drops the cumulative cache R/W totals, adds per-turn deltas (Δ↑ prompt incl. cache, Δ↓ output of the latest request), and shows the live output token rate (tokens/sec) in front of the model name while streaming. The rate uses provider-reported usage mid-stream when available, otherwise estimates tokens from streamed text (`chars/4`).
+- [`copilot-usage.ts`](extensions/copilot-usage.ts) - `/copilot` shows GitHub Copilot AI credits used, limit and reset date. Name the `gh` account in `~/.pi/agent/copilot-usage.json` (`{"ghUser": "..."}`); without it, token environment variables and then gh's active account are used.
 - [`diff.ts`](extensions/diff.ts) - `/diff` opens a GitHub-style viewer for staged and unstaged tracked changes.
 - [`edit.ts`](extensions/edit.ts) - `/edit recent` or `/edit @path...` opens files and folders in `$EDITOR` from the current terminal.
 - [`plan-mode`](extensions/plan-mode/) - session-scoped read-only planning and explicit plan export; see [Plan mode](#plan-mode).
