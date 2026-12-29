@@ -38,11 +38,15 @@ export async function readAccount(agentDir: string): Promise<string | undefined>
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
 		throw new Error(`Cannot read ${path}.`);
 	}
+	let config: any;
 	try {
-		return JSON.parse(content).ghUser || undefined;
+		config = JSON.parse(content);
 	} catch {
 		throw new Error(`Invalid JSON in ${path}.`);
 	}
+	// A misspelled key must not silently fall back to another account.
+	if (!config?.ghUser) throw new Error(`No "ghUser" in ${path}.`);
+	return String(config.ghUser);
 }
 
 export async function getToken(account: string | undefined, exec: Exec): Promise<string> {
@@ -53,12 +57,12 @@ export async function getToken(account: string | undefined, exec: Exec): Promise
 	} else {
 		for (const name of TOKEN_VARS) if (env[name]) return env[name]!.trim();
 	}
-	const result = await exec(["auth", "token", ...(account ? ["--user", account] : [])], env);
+	const result = await exec(["auth", "token", "--hostname", "github.com", ...(account ? ["--user", account] : [])], env);
 	const token = result.code === 0 ? result.stdout.trim() : "";
 	if (token) return token;
 	throw new Error(
 		account
-			? `gh has no token for account ${account}. Check that gh is installed and run \`gh auth login\` as ${account}.`
+			? `gh returned no token for account ${account}: gh missing, not logged in, keyring locked or unreachable, or timed out. Check \`gh auth status\`.`
 			: "No GitHub token found. Set GH_TOKEN or run `gh auth login`.",
 	);
 }

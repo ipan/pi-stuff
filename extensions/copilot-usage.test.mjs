@@ -29,6 +29,7 @@ test("formats the verified response", () => {
 test("no limit, unlimited and overage", () => {
 	assert.equal(text({ entitlement: 0 }), `${HEAD}\n1006 AI credits used (no personal limit)\nresets Jan 1`);
 	assert.equal(text({ unlimited: true }), `${HEAD}\nunlimited AI credits\nresets Jan 1`);
+	assert.match(text({ percent_remaining: 66.5 }), /67% left/);
 	assert.match(text({ overage_count: 25 }), /\n25 credits over the limit\n/);
 });
 
@@ -57,9 +58,9 @@ test("a configured account ignores env tokens", async () => {
 			return { code: 0, stdout: "gh-tok\n" };
 		});
 		assert.equal(token, "gh-tok");
-		assert.deepEqual(seen.args, ["auth", "token", "--user", "a"]);
+		assert.deepEqual(seen.args, ["auth", "token", "--hostname", "github.com", "--user", "a"]);
 		for (const name of ["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"]) assert.equal(name in seen.env, false);
-		await assert.rejects(getToken("a", async () => ({ code: 1, stdout: "" })), /account a/);
+		await assert.rejects(getToken("a", async () => ({ code: 1, stdout: "" })), /account a.*keyring/);
 		delete process.env.COPILOT_GITHUB_TOKEN;
 		assert.equal(await getToken(undefined, async () => assert.fail("gh not needed")), "env-tok");
 	} finally {
@@ -85,6 +86,8 @@ test("readAccount", async () => {
 		assert.equal(await readAccount(dir), undefined);
 		await writeFile(join(dir, "copilot-usage.json"), '{"ghUser":"a"}');
 		assert.equal(await readAccount(dir), "a");
+		await writeFile(join(dir, "copilot-usage.json"), '{"gh_user":"a"}');
+		await assert.rejects(readAccount(dir), /ghUser/);
 		await writeFile(join(dir, "copilot-usage.json"), "{nope");
 		await assert.rejects(readAccount(dir), /copilot-usage\.json/);
 	} finally {
