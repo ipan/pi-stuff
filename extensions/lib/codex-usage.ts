@@ -32,6 +32,8 @@ function accountIdentity(accessToken: string): { accountId: string; email?: stri
 		// Read metadata only. OpenAI verifies the bearer token on the request.
 		const claims = record(JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8")));
 		const id = record(claims?.["https://api.openai.com/auth"])?.chatgpt_account_id;
+		// Stock Pi's Codex OAuth login requires this claim. Without it we cannot
+		// scope the request to the same workspace as Pi.
 		if (typeof id !== "string" || !ACCOUNT_ID.test(id)) return;
 		return { accountId: id, email: label(record(claims?.["https://api.openai.com/profile"])?.email) };
 	} catch {

@@ -1,5 +1,5 @@
 /** `/copilot` checks Copilot credits; `/usage` also checks configured Pi Codex logins. */
-import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -200,7 +200,7 @@ function profileCodexToken(agentDir: string | undefined): Promise<string> {
 		execFile("pi", ["auth", "print-bearer-token", "--provider", "openai-codex"], {
 			cwd: homedir(),
 			env: { ...process.env, PI_CODING_AGENT_DIR: agentDir },
-			timeout: 10_000,
+			// Pi bounds its own refresh; don't interrupt it while rotated tokens are being saved.
 			maxBuffer: 64 * 1024,
 		}, (error, stdout) => {
 			const token = !error && stdout.trim();
@@ -232,7 +232,7 @@ export default function copilotUsage(pi: ExtensionAPI): void {
 	pi.registerCommand("usage", {
 		description: "Show GitHub Copilot and OpenAI Codex account usage",
 		handler: async (_args, ctx) => {
-			const dir = agentDirectory();
+			const dir = getAgentDir();
 			const codex = (name: string, getToken: () => Promise<string>) => {
 				const heading = `Codex (${name})`;
 				return report(heading, async () => `${heading} · ${await fetchCodexUsage(await getToken())}`);

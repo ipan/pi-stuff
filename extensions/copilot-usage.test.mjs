@@ -41,7 +41,7 @@ const spendOnly = {
 
 async function runUsage(t, { auth = oauth("workspace-a"), codex = () => Response.json(windows), copilot = () => Response.json(sample()), configure } = {}) {
 	const dir = await mkdtemp(join(tmpdir(), "pi-usage-"));
-	const keys = ["PI_CODING_AGENT_DIR", "COPILOT_GITHUB_TOKEN", "PATH"];
+	const keys = ["PI_CODING_AGENT_DIR", "COPILOT_GITHUB_TOKEN", "PATH", "HOME"];
 	const saved = new Map(keys.map((key) => [key, process.env[key]]));
 	t.after(async () => {
 		for (const [key, value] of saved) {
@@ -118,6 +118,25 @@ test("/usage reports malformed Codex payloads without inventing a quota or echoi
 	assert.match(output, /Codex.*unsupported/);
 	assert.doesNotMatch(output, /private-body|0% left/);
 	assert.match(output, /1006 \/ 3000 AI credits/);
+});
+
+test("/usage reads usage.json from Pi's tilde-expanded agent directory", { skip: process.platform === "win32" }, async (t) => {
+	const { output } = await runUsage(t, { async configure(dir) {
+		process.env.HOME = dir;
+		process.env.PI_CODING_AGENT_DIR = "~/";
+		await writeFile(join(dir, "usage.json"), '{"codexProfiles":[{"label":"Other profile","agentDir":"invalid-relative-path"}]}');
+	} });
+	assert.match(output, /Other profile.*Set an absolute agentDir/);
+	assert.match(output, /Current Pi profile.*workspace-a/);
+});
+
+test("/usage waits for Pi to finish resolving a profile login that takes over ten seconds", { skip: process.platform === "win32" }, async (t) => {
+	const { output } = await runUsage(t, { async configure(dir) {
+		await writeFile(join(dir, "usage.json"), JSON.stringify({ codexProfiles: [{ label: "Slow profile", agentDir: join(dir, "slow") }] }));
+		await writeFile(join(dir, "pi"), `#!/bin/sh\nsleep 10.25\necho '${jwt("workspace-slow")}'\n`, { mode: 0o700 });
+		process.env.PATH = `${dir}${delimiter}${process.env.PATH}`;
+	} });
+	assert.match(output, /Slow profile.*workspace-slow/);
 });
 
 test("/usage reports distinct Pi profiles and isolates a failed login and a denied quota request", { skip: process.platform === "win32" }, async (t) => {
