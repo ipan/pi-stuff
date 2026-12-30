@@ -127,5 +127,7 @@ export async function fetchCodexUsage(accessToken: string, fetchImpl: typeof fet
 		: credits?.has_credits === true ? "credits available" : undefined;
 	if (!plan && !meters.length && !creditStatus) throw new Error(UNSUPPORTED);
 	const summary = [identity.email, identity.accountId, plan && `plan: ${plan}`, creditStatus].filter(Boolean).join(" · ");
-	return [summary, ...(meters.length ? meters : ["No usage windows or spend cap reported."])].join("\n  ");
+	return [summary, ...(meters.length ? meters : ["No usage windows or spend cap reported."])]
+		.join("\n  ")
+		.replaceAll(accessToken, "[redacted]");
 }

@@ -139,6 +139,28 @@ test("/usage waits for Pi to finish resolving a profile login that takes over te
 	assert.match(output, /Slow profile.*workspace-slow/);
 });
 
+test("/usage distinguishes failed profiles with identical labels", async (t) => {
+	const { output } = await runUsage(t, { async configure(dir) {
+		await writeFile(join(dir, "usage.json"), JSON.stringify({ codexProfiles: [
+			{ label: "Work", agentDir: "first-profile" },
+			{ label: "Work", agentDir: "second-profile" },
+		] }));
+	} });
+	assert.match(output, /Codex \(Work #1\) usage unavailable/);
+	assert.match(output, /Codex \(Work #2\) usage unavailable/);
+});
+
+test("/usage redacts the bearer even if Codex echoes it as an otherwise valid plan", async (t) => {
+	const token = `e30.${Buffer.from('{"https://api.openai.com/auth":{"chatgpt_account_id":"x"}}').toString("base64url")}.sig`;
+	const { output } = await runUsage(t, {
+		auth: { source: "OAuth", auth: { apiKey: token } },
+		codex: () => Response.json({ ...windows, plan_type: token }),
+	});
+	assert.ok(!output.includes(token), "bearer must not appear in the report");
+	assert.match(output, /5h.*87\.5% left/);
+	assert.match(output, /1006 \/ 3000 AI credits/);
+});
+
 test("/usage reports distinct Pi profiles and isolates a failed login and a denied quota request", { skip: process.platform === "win32" }, async (t) => {
 	const { output } = await runUsage(t, {
 		async configure(dir) {

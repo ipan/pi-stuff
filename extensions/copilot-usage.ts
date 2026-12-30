@@ -241,7 +241,8 @@ export default function copilotUsage(pi: ExtensionAPI): void {
 				report("Copilot", () => copilotReport(dir)),
 				codex("Current Pi profile", () => currentCodexToken(ctx)),
 				codexProfiles(dir).then(
-					(profiles) => Promise.all(profiles.map(({ label, agentDir }) => codex(label, () => profileCodexToken(agentDir)))),
+					(profiles) => Promise.all(profiles.map(({ label, agentDir }, index) =>
+						codex(`${label} #${index + 1}`, () => profileCodexToken(agentDir)))),
 					(error) => [{ text: `Codex profile configuration unavailable: ${(error as Error).message}`, available: false }],
 				),
 			]);
