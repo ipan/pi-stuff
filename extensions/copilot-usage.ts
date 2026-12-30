@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { fetchCodexUsage } from "./lib/codex-usage.ts";
-import { creditAmount, planLabel, resetsOn } from "./lib/usage-display.ts";
+import { creditAmount, planLabel, resetsOn, usedCreditAmount } from "./lib/usage-display.ts";
 
 // Undocumented endpoint; it can change without notice.
 const ENDPOINT = "https://api.github.com/copilot_internal/user";
@@ -115,7 +115,7 @@ export function formatUsage(data: Usage): string {
 
 function formatCombinedCopilot(data: Usage): string {
 	const title = `GitHub Copilot (${planLabel(data.plan)}): ${data.login}${data.accountId ? ` (${data.accountId})` : ""}`;
-	const used = creditAmount.format(data.used);
+	const used = usedCreditAmount.format(data.used);
 	const pct = Math.round(1000 * data.used / data.entitlement) / 10;
 	const amounts = data.unlimited ? "unlimited credits" : data.entitlement
 		? `${used} / ${creditAmount.format(data.entitlement)} credits · ${pct}% used`

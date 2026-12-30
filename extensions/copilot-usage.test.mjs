@@ -78,7 +78,7 @@ async function runUsage(t, { auth = oauth("workspace-a"), codex = () => Response
 
 test("/usage reports both providers and sends Pi OAuth only to the fixed Codex origin", async (t) => {
 	const { requests, output } = await runUsage(t);
-	assert.match(output, /GitHub Copilot \(Business\): ivan-pan-tfs\n1,006 \/ 3,000 credits · 33\.5% used/);
+	assert.match(output, /GitHub Copilot \(Business\): ivan-pan-tfs\n1,006\.0 \/ 3,000 credits · 33\.5% used/);
 	assert.match(output, /OpenAI Codex \(Personal\): person@example\.test \(workspace-a\)/);
 	assert.match(output, /5h.*12\.5% used/);
 	assert.match(output, /7d.*100% used/);
@@ -94,7 +94,7 @@ test("/usage reports both providers and sends Pi OAuth only to the fixed Codex o
 test("/usage reports a spend-only Business account even if Copilot fails", async (t) => {
 	const { output } = await runUsage(t, { codex: () => Response.json(spendOnly), copilot: () => new Response("", { status: 403 }) });
 	assert.match(output, /OpenAI Codex \(Business\): person@example\.test \(workspace-a\)/);
-	assert.match(output, /1,800 \/ 3,600 credits.*50% used/);
+	assert.match(output, /1,800\.0 \/ 3,600 credits.*50% used/);
 	assert.doesNotMatch(output, /resets/);
 	assert.match(output, /Copilot usage unavailable:.*403/);
 	assert.doesNotMatch(output, /Primary|Secondary/);
@@ -104,13 +104,13 @@ test("/usage skips Codex when Pi has no OAuth login", async (t) => {
 	const { requests, output } = await runUsage(t, { auth: { source: "OPENAI_API_KEY", auth: { apiKey: "not-oauth" } } });
 	assert.equal(requests.length, 1);
 	assert.match(output, /Codex.*\/login openai-codex/);
-	assert.match(output, /1,006 \/ 3,000 credits/);
+	assert.match(output, /1,006\.0 \/ 3,000 credits/);
 });
 
 test("/usage hides raw credential resolver failures", async (t) => {
 	const { output } = await runUsage(t, { auth: new Error("resolver-secret") });
 	assert.match(output, /Codex.*unavailable/);
-	assert.match(output, /1,006 \/ 3,000 credits/);
+	assert.match(output, /1,006\.0 \/ 3,000 credits/);
 	assert.doesNotMatch(output, /resolver-secret/);
 });
 
@@ -118,7 +118,7 @@ test("/usage reports malformed Codex payloads without inventing a quota or echoi
 	const { output } = await runUsage(t, { codex: () => Response.json({ rate_limit: { primary_window: {} }, raw: "private-body" }) });
 	assert.match(output, /Codex.*unsupported/);
 	assert.doesNotMatch(output, /private-body|0% left/);
-	assert.match(output, /1,006 \/ 3,000 credits/);
+	assert.match(output, /1,006\.0 \/ 3,000 credits/);
 });
 
 test("/usage reads usage.json from Pi's tilde-expanded agent directory", { skip: process.platform === "win32" }, async (t) => {
@@ -159,7 +159,7 @@ test("/usage redacts the bearer even if Codex echoes it as an otherwise valid pl
 	});
 	assert.ok(!output.includes(token), "bearer must not appear in the report");
 	assert.match(output, /5h.*12\.5% used/);
-	assert.match(output, /1,006 \/ 3,000 credits/);
+	assert.match(output, /1,006\.0 \/ 3,000 credits/);
 });
 
 test("/usage reports distinct Pi profiles and isolates a failed login and a denied quota request", { skip: process.platform === "win32" }, async (t) => {
@@ -179,7 +179,7 @@ test("/usage reports distinct Pi profiles and isolates a failed login and a deni
 	assert.match(output, /person@example\.test \(workspace-b\).*secondary/);
 	assert.match(output, /denied.*401/);
 	assert.match(output, /signed-out.*unavailable/);
-	assert.match(output, /1,006 \/ 3,000 credits/);
+	assert.match(output, /1,006\.0 \/ 3,000 credits/);
 	assert.doesNotMatch(output, /child-secret|private-body|signature/);
 });
 
@@ -200,8 +200,20 @@ test("/usage shows local timestamps through five days, and only a countdown beyo
 
 test("/usage reports Copilot credits when the reset date is unavailable", async (t) => {
 	const { output } = await runUsage(t, { copilot: () => Response.json(sample({}, { quota_reset_date: undefined })) });
-	assert.match(output, /1,006 \/ 3,000 credits · 33\.5% used\n\n/);
+	assert.match(output, /1,006\.0 \/ 3,000 credits · 33\.5% used\n\n/);
 	assert.doesNotMatch(output, /Copilot usage unavailable/);
+});
+
+test("/usage rounds fractional credits used without rounding the credit limits", async (t) => {
+	const { output } = await runUsage(t, {
+		copilot: () => Response.json(sample({ credits_used: 1006.24, entitlement: 3000.125 })),
+		codex: () => Response.json({
+			...spendOnly,
+			spend_control: { individual_limit: { unit: "credits", used: "1800.26", limit: "3600.125" } },
+		}),
+	});
+	assert.match(output, /1,006\.2 \/ 3,000\.125 credits/);
+	assert.match(output, /1,800\.3 \/ 3,600\.125 credits/);
 });
 
 test("formats the verified response", () => {

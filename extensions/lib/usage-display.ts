@@ -2,6 +2,7 @@ const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
 export const creditAmount = new Intl.NumberFormat("en-US", { maximumFractionDigits: 3 });
+export const usedCreditAmount = new Intl.NumberFormat("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
 export function planLabel(plan: string | undefined): string | undefined {
 	if (!plan) return;

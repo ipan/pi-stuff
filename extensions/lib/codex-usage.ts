@@ -1,4 +1,4 @@
-import { creditAmount, planLabel, resetsAt } from "./usage-display.ts";
+import { creditAmount, planLabel, resetsAt, usedCreditAmount } from "./usage-display.ts";
 
 const ENDPOINT = "https://chatgpt.com/backend-api/wham/usage";
 const UNSUPPORTED = "Codex returned an unsupported usage response.";
@@ -83,8 +83,8 @@ function spendCap(value: unknown): string | undefined {
 	const remaining = number(cap.remaining);
 	const pct = percent(used !== undefined && limit ? Math.min(100, 100 * used / limit) : cap.used_percent);
 	const unit = label(cap.unit) ?? "credits";
-	const amounts = used !== undefined && limit !== undefined ? `${creditAmount.format(used)} / ${creditAmount.format(limit)} ${unit}`
-		: used !== undefined ? `${creditAmount.format(used)} ${unit} used`
+	const amounts = used !== undefined && limit !== undefined ? `${usedCreditAmount.format(used)} / ${creditAmount.format(limit)} ${unit}`
+		: used !== undefined ? `${usedCreditAmount.format(used)} ${unit} used`
 		: remaining !== undefined ? `${creditAmount.format(remaining)} ${unit} left`
 		: limit !== undefined ? `limit ${creditAmount.format(limit)} ${unit}` : undefined;
 	const details = [amounts, pct !== undefined ? `${pct} used` : undefined, reached, reset(cap)].filter(Boolean);
