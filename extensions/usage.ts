@@ -1,5 +1,5 @@
 /** `/usage` reports Copilot credits and quota for configured Pi Codex logins. */
-import { getAgentDir, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, readStoredCredential, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -9,10 +9,8 @@ import { creditAmount, planLabel, resetsOn, usedCreditAmount } from "./lib/usage
 
 // Undocumented endpoint; it can change without notice.
 const ENDPOINT = "https://api.github.com/copilot_internal/user";
-const TOKEN_VARS = ["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"];
+const COPILOT_PROVIDER = "github-copilot";
 const SHAPE = "GitHub's response changed or is unsupported (expected AI credit billing); no numbers shown.";
-
-type Exec = (args: string[], env: NodeJS.ProcessEnv) => Promise<{ code: number; stdout: string }>;
 
 export interface Usage {
 	plan: string;
@@ -23,49 +21,6 @@ export interface Usage {
 	used: number;
 	entitlement: number;
 	overage: number;
-}
-
-const runGh: Exec = (args, env) =>
-	new Promise((resolve) => {
-		execFile("gh", args, { env, timeout: 5000 }, (error, stdout) => resolve({ code: error ? 1 : 0, stdout }));
-	});
-
-export async function readAccount(agentDir: string): Promise<string | undefined> {
-	const path = join(agentDir, "copilot-usage.json");
-	let content: string;
-	try {
-		content = await readFile(path, "utf8");
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-		throw new Error(`Cannot read ${path}.`);
-	}
-	let config: any;
-	try {
-		config = JSON.parse(content);
-	} catch {
-		throw new Error(`Invalid JSON in ${path}.`);
-	}
-	// A misspelled key must not silently fall back to another account.
-	if (!config?.ghUser) throw new Error(`No "ghUser" in ${path}.`);
-	return String(config.ghUser);
-}
-
-export async function getToken(account: string | undefined, exec: Exec): Promise<string> {
-	const env = { ...process.env };
-	if (account) {
-		// Env tokens would override --user and report someone else's usage.
-		for (const name of TOKEN_VARS) delete env[name];
-	} else {
-		for (const name of TOKEN_VARS) if (env[name]) return env[name]!.trim();
-	}
-	const result = await exec(["auth", "token", "--hostname", "github.com", ...(account ? ["--user", account] : [])], env);
-	const token = result.code === 0 ? result.stdout.trim() : "";
-	if (token) return token;
-	throw new Error(
-		account
-			? `gh returned no token for account ${account}: gh missing, not logged in, keyring locked or unreachable, or timed out. Check \`gh auth status\`.`
-			: "No GitHub token found. Set GH_TOKEN or run `gh auth login`.",
-	);
 }
 
 export function normalize(raw: any): Usage {
@@ -121,6 +76,7 @@ export async function fetchUsage(token: string, fetchImpl: typeof fetch = fetch)
 				"Editor-Version": "vscode/1.99.0",
 				"Editor-Plugin-Version": "copilot-chat/0.26.7",
 			},
+			redirect: "error",
 			signal: AbortSignal.timeout(10_000),
 		});
 		body = await response.text();
@@ -140,9 +96,36 @@ export async function fetchUsage(token: string, fetchImpl: typeof fetch = fetch)
 	return normalize(raw);
 }
 
-async function copilotReport(agentDir: string): Promise<string> {
-	const token = await getToken(await readAccount(agentDir), runGh);
-	return formatCopilotUsage(await fetchUsage(token)).replaceAll(token, "[redacted]");
+async function copilotToken(ctx: ExtensionCommandContext, fromStore: boolean): Promise<string> {
+	const unavailable = "Could not resolve the Pi Copilot credential. Check /login github-copilot.";
+	const stored = fromStore ? readStoredCredential(COPILOT_PROVIDER) : undefined;
+	if (stored?.type === "oauth") {
+		// Pi exchanges this GitHub OAuth token for a short-lived model token.
+		// The quota endpoint takes the original GitHub token, not the model token.
+		if (stored.enterpriseUrl && stored.enterpriseUrl !== "github.com") {
+			throw new Error("Copilot quota is only supported for github.com logins.");
+		}
+		if (typeof stored.refresh === "string" && stored.refresh.trim()) return stored.refresh.trim();
+		throw new Error(unavailable);
+	}
+	let resolved;
+	try {
+		resolved = await ctx.modelRegistry.getProviderAuth(COPILOT_PROVIDER);
+	} catch {
+		throw new Error(unavailable);
+	}
+	const token = resolved?.auth.apiKey?.trim();
+	if (resolved?.source === "OAuth" || !token) throw new Error(unavailable);
+	return token;
+}
+
+async function copilotReport(ctx: ExtensionCommandContext) {
+	const status = ctx.modelRegistry.getProviderAuthStatus(COPILOT_PROVIDER);
+	if (!status.configured && status.source !== "stored") return undefined;
+	return report("Copilot", async () => {
+		const token = await copilotToken(ctx, status.source === "stored");
+		return formatCopilotUsage(await fetchUsage(token)).replaceAll(token, "[redacted]");
+	});
 }
 
 interface CodexProfile {
@@ -223,7 +206,7 @@ export default function usage(pi: ExtensionAPI): void {
 				return report(`Codex (${name ?? "Current Pi profile"})`, async () => fetchCodexUsage(await getToken(), name));
 			};
 			const [copilot, current, extra] = await Promise.all([
-				report("Copilot", () => copilotReport(dir)),
+				copilotReport(ctx),
 				codex(undefined, () => currentCodexToken(ctx)),
 				codexProfiles(dir).then(
 					(profiles) => Promise.all(profiles.map(({ label, agentDir }, index) =>
@@ -231,7 +214,7 @@ export default function usage(pi: ExtensionAPI): void {
 					(error) => [{ text: `Codex profile configuration unavailable: ${(error as Error).message}`, available: false }],
 				),
 			]);
-			const results = [copilot, current, ...extra];
+			const results = [...(copilot ? [copilot] : []), current, ...extra];
 			ctx.ui.notify(results.map(({ text }) => text).join("\n\n"), results.some(({ available }) => available) ? "info" : "error");
 		},
 	});

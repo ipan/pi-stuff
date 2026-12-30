@@ -4,7 +4,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
-const { default: register, fetchUsage, getToken, normalize, readAccount } = await import("./usage.ts");
+const { default: register, fetchUsage, normalize } = await import("./usage.ts");
 const sample = (snap = {}, top = {}) => ({
 	login: "ivan-pan-tfs",
 	copilot_plan: "business",
@@ -36,7 +36,10 @@ const spendOnly = {
 	spend_control: { reached: false, individual_limit: { unit: "credits", used: "1800", limit: "3600" } },
 };
 
-async function runUsage(t, { auth = oauth("workspace-a"), codex = () => Response.json(windows), copilot = () => Response.json(sample()), configure } = {}) {
+async function runUsage(t, {
+	auth = oauth("workspace-a"), codex = () => Response.json(windows), copilot = () => Response.json(sample()), configure,
+	copilotStatus = { configured: true, source: "environment" }, copilotAuth = { auth: { apiKey: "pi-github-secret" } },
+} = {}) {
 	const dir = await mkdtemp(join(tmpdir(), "pi-usage-"));
 	const keys = ["PI_CODING_AGENT_DIR", "COPILOT_GITHUB_TOKEN", "PATH", "HOME", "TZ"];
 	const saved = new Map(keys.map((key) => [key, process.env[key]]));
@@ -63,11 +66,18 @@ async function runUsage(t, { auth = oauth("workspace-a"), codex = () => Response
 	assert.deepEqual(Object.keys(commands), ["usage"], "registers only /usage");
 	const notes = [];
 	await commands.usage.handler("", {
-		modelRegistry: { async getProviderAuth(provider) {
-			assert.equal(provider, "openai-codex");
-			if (auth instanceof Error) throw auth;
-			return auth;
-		} },
+		modelRegistry: {
+			getProviderAuthStatus(provider) {
+				assert.equal(provider, "github-copilot");
+				return copilotStatus;
+			},
+			async getProviderAuth(provider) {
+				if (provider === "github-copilot") return copilotAuth;
+				assert.equal(provider, "openai-codex");
+				if (auth instanceof Error) throw auth;
+				return auth;
+			},
+		},
 		ui: { notify: (...note) => notes.push(note) },
 	});
 	return { requests, output: notes.map(([message]) => message).join("\n") };
@@ -86,6 +96,33 @@ test("/usage reports both providers and sends Pi OAuth only to the fixed Codex o
 	assert.equal(headers.get("chatgpt-account-id"), "workspace-a");
 	assert.equal(codex.options.redirect, "error");
 	assert.doesNotMatch(output, /signature|copilot-secret/);
+});
+
+test("/usage makes no GitHub request or report when Pi Copilot is unconfigured", async (t) => {
+	const { requests, output } = await runUsage(t, {
+		copilotStatus: { configured: false },
+		async configure(dir) { await writeFile(join(dir, "copilot-usage.json"), '{"ghUser":"unused"}'); },
+	});
+	assert.deepEqual(requests.map(({ url }) => url), ["https://chatgpt.com/backend-api/wham/usage"]);
+	assert.doesNotMatch(output, /copilot/i);
+	assert.match(output, /workspace-a/);
+});
+
+test("/usage uses Pi's GitHub OAuth credential rather than its temporary model token", async (t) => {
+	const { requests, output } = await runUsage(t, {
+		copilotStatus: { configured: true, source: "stored" },
+		copilotAuth: { source: "OAuth", auth: { apiKey: "temporary-model-secret" } },
+		async configure(dir) {
+			await writeFile(join(dir, "auth.json"), JSON.stringify({ "github-copilot": {
+				type: "oauth", refresh: "pi-oauth-secret", access: "temporary-model-secret", expires: 1,
+			} }));
+		},
+	});
+	const request = requests.find(({ url }) => url === "https://api.github.com/copilot_internal/user");
+	assert.equal(new Headers(request?.options.headers).get("authorization"), "token pi-oauth-secret");
+	assert.equal(request?.options.redirect, "error");
+	assert.match(output, /GitHub Copilot \(Business\): ivan-pan-tfs/);
+	assert.doesNotMatch(output, /pi-oauth-secret|temporary-model-secret/);
 });
 
 test("/usage reports a spend-only Business account even if Copilot fails", async (t) => {
@@ -241,25 +278,10 @@ test("unsupported responses give no numbers", () => {
 	}
 });
 
-test("a configured account ignores env tokens", async () => {
-	const saved = process.env.GH_TOKEN;
-	process.env.GH_TOKEN = "env-tok";
-	try {
-		let seen;
-		const token = await getToken("a", async (args, env) => {
-			seen = { args, env };
-			return { code: 0, stdout: "gh-tok\n" };
-		});
-		assert.equal(token, "gh-tok");
-		assert.deepEqual(seen.args, ["auth", "token", "--hostname", "github.com", "--user", "a"]);
-		for (const name of ["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"]) assert.equal(name in seen.env, false);
-		await assert.rejects(getToken("a", async () => ({ code: 1, stdout: "" })), /account a.*keyring/);
-		delete process.env.COPILOT_GITHUB_TOKEN;
-		assert.equal(await getToken(undefined, async () => assert.fail("gh not needed")), "env-tok");
-	} finally {
-		if (saved === undefined) delete process.env.GH_TOKEN;
-		else process.env.GH_TOKEN = saved;
-	}
+test("/usage honors Pi's resolved Copilot token without falling back to environment tokens", async (t) => {
+	const { requests } = await runUsage(t);
+	const request = requests.find(({ url }) => url === "https://api.github.com/copilot_internal/user");
+	assert.equal(new Headers(request?.options.headers).get("authorization"), "token pi-github-secret");
 });
 
 test("fetchUsage maps HTTP and network failures without leaking the token", async () => {
@@ -273,39 +295,11 @@ test("fetchUsage maps HTTP and network failures without leaking the token", asyn
 	);
 });
 
-test("readAccount", async () => {
-	const dir = await mkdtemp(join(tmpdir(), "pi-copilot-"));
-	try {
-		assert.equal(await readAccount(dir), undefined);
-		await writeFile(join(dir, "copilot-usage.json"), '{"ghUser":"a"}');
-		assert.equal(await readAccount(dir), "a");
-		await writeFile(join(dir, "copilot-usage.json"), '{"gh_user":"a"}');
-		await assert.rejects(readAccount(dir), /ghUser/);
-		await writeFile(join(dir, "copilot-usage.json"), "{nope");
-		await assert.rejects(readAccount(dir), /copilot-usage\.json/);
-	} finally {
-		await rm(dir, { recursive: true, force: true });
-	}
-});
-
-test("/usage reports Copilot config errors even when Codex is signed out", async () => {
-	const dir = await mkdtemp(join(tmpdir(), "pi-copilot-"));
-	const saved = process.env.PI_CODING_AGENT_DIR;
-	process.env.PI_CODING_AGENT_DIR = dir;
-	try {
-		await writeFile(join(dir, "copilot-usage.json"), "{nope");
-		const commands = {};
-		register({ registerCommand: (name, options) => { commands[name] = options; } });
-		const notes = [];
-		await commands.usage.handler("", {
-			modelRegistry: { async getProviderAuth() { return undefined; } },
-			ui: { notify: (...note) => notes.push(note) },
-		});
-		assert.equal(notes[0][1], "error");
-		assert.match(notes[0][0], /Copilot usage unavailable: .*copilot-usage\.json/);
-	} finally {
-		if (saved === undefined) delete process.env.PI_CODING_AGENT_DIR;
-		else process.env.PI_CODING_AGENT_DIR = saved;
-		await rm(dir, { recursive: true, force: true });
-	}
+test("/usage keeps Copilot errors local when configured auth cannot resolve", async (t) => {
+	const { requests, output } = await runUsage(t, { copilotAuth: undefined, copilotStatus: { configured: false, source: "stored" },
+		async configure(dir) { await writeFile(join(dir, "auth.json"), '{"github-copilot":{"type":"oauth","refresh":""}}'); },
+	});
+	assert.deepEqual(requests.map(({ url }) => url), ["https://chatgpt.com/backend-api/wham/usage"]);
+	assert.match(output, /Copilot usage unavailable/);
+	assert.match(output, /workspace-a/);
 });
