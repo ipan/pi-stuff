@@ -17,7 +17,9 @@ Resources live in conventional directories and are declared in the `pi` key of
 
 ## Bootstrap
 
-On a new machine, run `scripts/bootstrap.sh`. It installs this package, superpowers, diagram-design, and toolsmith with `pi install`, then installs the roborev skills into `~/.agents/skills` if the `roborev` CLI is present.
+On a new machine, run `scripts/bootstrap.sh`. It installs this package, superpowers, diagram-design, and toolsmith with `pi install`. It also clones Greenfield and Iterative Development into `~/Github` if their checkouts are missing, then installs their Pi extensions and skills from those local checkouts. Rerunning bootstrap does not update the checkouts or configure worker policies.
+
+If the `roborev` CLI is present, bootstrap also installs its skills into `~/.agents/skills`.
 
 ## Extensions
 

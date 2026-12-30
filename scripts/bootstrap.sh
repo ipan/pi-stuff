@@ -14,6 +14,18 @@ packages=(
   "git:github.com/prime-radiant-inc/toolsmith"
 )
 
+# Install the workflow packages from editable checkouts, not Pi's Git cache.
+github_dir="$HOME/Github"
+mkdir -p "$github_dir"
+
+for repo in greenfield iterative-development; do
+  checkout="$github_dir/$repo"
+  if [[ ! -e "$checkout" ]]; then
+    git clone "https://github.com/ivan-pan-tfs/$repo.git" "$checkout"
+  fi
+  packages+=("$checkout")
+done
+
 for pkg in "${packages[@]}"; do
   echo "==> pi install $pkg"
   pi install "$pkg"
