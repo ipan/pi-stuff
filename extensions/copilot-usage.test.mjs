@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 
 const { default: register, fetchUsage, formatUsage, getToken, normalize, readAccount } = await import("./copilot-usage.ts");
 
@@ -21,6 +21,125 @@ const sample = (snap = {}, top = {}) => ({
 	...top,
 });
 const text = (snap, top) => formatUsage(normalize(sample(snap, top)));
+
+const jwt = (id) => `eyJhbGciOiJSUzI1NiJ9.${Buffer.from(JSON.stringify({
+	"https://api.openai.com/auth": { chatgpt_account_id: id },
+	"https://api.openai.com/profile": { email: "person@example.test" },
+})).toString("base64url")}.signature`;
+const oauth = (id) => ({ source: "OAuth", auth: { apiKey: jwt(id), baseUrl: "https://proxy.example.test" } });
+const windows = {
+	plan_type: "plus",
+	rate_limit: {
+		primary_window: { limit_window_seconds: 18000, used_percent: 12.5, reset_at: 1798761600 },
+		secondary_window: { limit_window_seconds: 604800, used_percent: 100 },
+	},
+};
+const spendOnly = {
+	plan_type: "business", credits: { has_credits: true },
+	spend_control: { reached: false, individual_limit: { unit: "credits", used: "1800", limit: "3600" } },
+};
+
+async function runUsage(t, { auth = oauth("workspace-a"), codex = () => Response.json(windows), copilot = () => Response.json(sample()), configure } = {}) {
+	const dir = await mkdtemp(join(tmpdir(), "pi-usage-"));
+	const keys = ["PI_CODING_AGENT_DIR", "COPILOT_GITHUB_TOKEN", "PATH"];
+	const saved = new Map(keys.map((key) => [key, process.env[key]]));
+	t.after(async () => {
+		for (const [key, value] of saved) {
+			if (value === undefined) delete process.env[key];
+			else process.env[key] = value;
+		}
+		await rm(dir, { recursive: true, force: true });
+	});
+	process.env.PI_CODING_AGENT_DIR = dir;
+	process.env.COPILOT_GITHUB_TOKEN = "copilot-secret";
+	await configure?.(dir);
+
+	const requests = [];
+	t.mock.method(globalThis, "fetch", async (url, options) => {
+		requests.push({ url, options });
+		if (url === "https://chatgpt.com/backend-api/wham/usage") return codex(options);
+		if (url === "https://api.github.com/copilot_internal/user") return copilot(options);
+		throw new Error("Unexpected origin");
+	});
+	const commands = {};
+	register({ registerCommand(name, options) { commands[name] = options; } });
+	assert.ok(commands.usage, "registers /usage");
+	const notes = [];
+	await commands.usage.handler("", {
+		modelRegistry: { async getProviderAuth(provider) {
+			assert.equal(provider, "openai-codex");
+			if (auth instanceof Error) throw auth;
+			return auth;
+		} },
+		ui: { notify: (...note) => notes.push(note) },
+	});
+	return { requests, output: notes.map(([message]) => message).join("\n") };
+}
+
+test("/usage reports both providers and sends Pi OAuth only to the fixed Codex origin", async (t) => {
+	const { requests, output } = await runUsage(t);
+	assert.match(output, /Copilot business .*\n1006 \/ 3000 AI credits used/);
+	assert.match(output, /person@example\.test.*workspace-a.*plus/);
+	assert.match(output, /5h.*87\.5% left.*2027-01-01 00:00 UTC/);
+	assert.match(output, /7d.*0% left/);
+	const codex = requests.find(({ url }) => url === "https://chatgpt.com/backend-api/wham/usage");
+	assert.ok(codex);
+	const headers = new Headers(codex.options.headers);
+	assert.equal(headers.get("authorization"), `Bearer ${jwt("workspace-a")}`);
+	assert.equal(headers.get("chatgpt-account-id"), "workspace-a");
+	assert.equal(codex.options.redirect, "error");
+	assert.doesNotMatch(output, /signature|copilot-secret/);
+});
+
+test("/usage reports a spend-only Business account even if Copilot fails", async (t) => {
+	const { output } = await runUsage(t, { codex: () => Response.json(spendOnly), copilot: () => new Response("", { status: 403 }) });
+	assert.match(output, /business/);
+	assert.match(output, /1800 \/ 3600 credits.*50% used/);
+	assert.match(output, /Copilot usage unavailable:.*403/);
+	assert.doesNotMatch(output, /Primary|Secondary/);
+});
+
+test("/usage skips Codex when Pi has no OAuth login", async (t) => {
+	const { requests, output } = await runUsage(t, { auth: { source: "OPENAI_API_KEY", auth: { apiKey: "not-oauth" } } });
+	assert.equal(requests.length, 1);
+	assert.match(output, /Codex.*\/login openai-codex/);
+	assert.match(output, /1006 \/ 3000 AI credits/);
+});
+
+test("/usage hides raw credential resolver failures", async (t) => {
+	const { output } = await runUsage(t, { auth: new Error("resolver-secret") });
+	assert.match(output, /Codex.*unavailable/);
+	assert.match(output, /1006 \/ 3000 AI credits/);
+	assert.doesNotMatch(output, /resolver-secret/);
+});
+
+test("/usage reports malformed Codex payloads without inventing a quota or echoing the body", async (t) => {
+	const { output } = await runUsage(t, { codex: () => Response.json({ rate_limit: { primary_window: {} }, raw: "private-body" }) });
+	assert.match(output, /Codex.*unsupported/);
+	assert.doesNotMatch(output, /private-body|0% left/);
+	assert.match(output, /1006 \/ 3000 AI credits/);
+});
+
+test("/usage reports distinct Pi profiles and isolates a failed login and a denied quota request", { skip: process.platform === "win32" }, async (t) => {
+	const { output } = await runUsage(t, {
+		async configure(dir) {
+			const profiles = ["secondary", "denied", "signed-out"].map((label) => ({ label, agentDir: join(dir, label) }));
+			await writeFile(join(dir, "usage.json"), JSON.stringify({ codexProfiles: profiles }));
+			await writeFile(join(dir, "pi"), `#!/bin/sh\n[ "$*" = 'auth print-bearer-token --provider openai-codex' ] || exit 2\ncase "$PI_CODING_AGENT_DIR" in\n*/secondary) echo '${jwt("workspace-b")}' ;;\n*/denied) echo '${jwt("workspace-c")}' ;;\n*) echo 'child-secret' >&2; exit 1 ;;\nesac\n`, { mode: 0o700 });
+			process.env.PATH = `${dir}${delimiter}${process.env.PATH}`;
+		},
+		codex(options) {
+			return new Headers(options.headers).get("chatgpt-account-id") === "workspace-c"
+				? new Response("private-body", { status: 401 }) : Response.json(spendOnly);
+		},
+	});
+	assert.match(output, /Current Pi profile.*person@example\.test.*workspace-a/);
+	assert.match(output, /secondary.*person@example\.test.*workspace-b/);
+	assert.match(output, /denied.*401/);
+	assert.match(output, /signed-out.*unavailable/);
+	assert.match(output, /1006 \/ 3000 AI credits/);
+	assert.doesNotMatch(output, /child-secret|private-body|signature/);
+});
 
 test("formats the verified response", () => {
 	assert.equal(text(), `${HEAD}\n1006 / 3000 AI credits used, 66% left\nresets Jan 1`);

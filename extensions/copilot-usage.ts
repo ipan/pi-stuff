@@ -1,9 +1,10 @@
-/** `/copilot`: GitHub Copilot AI credit usage for the gh account named in copilot-usage.json. */
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+/** `/copilot` checks Copilot credits; `/usage` also checks configured Pi Codex logins. */
+import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
+import { fetchCodexUsage } from "./lib/codex-usage.ts";
 
 // Undocumented endpoint; it can change without notice.
 const ENDPOINT = "https://api.github.com/copilot_internal/user";
@@ -139,17 +140,113 @@ export async function fetchUsage(token: string, fetchImpl: typeof fetch = fetch)
 	return normalize(raw);
 }
 
+function agentDirectory(): string {
+	return process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
+}
+
+async function copilotReport(agentDir: string): Promise<string> {
+	const token = await getToken(await readAccount(agentDir), runGh);
+	return formatUsage(await fetchUsage(token));
+}
+
+interface CodexProfile {
+	label: string;
+	agentDir?: string;
+}
+
+async function codexProfiles(agentDir: string): Promise<CodexProfile[]> {
+	let contents: string;
+	try {
+		contents = await readFile(join(agentDir, "usage.json"), "utf8");
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+		throw new Error("Unable to read usage.json.");
+	}
+	let config: unknown;
+	try {
+		config = JSON.parse(contents);
+	} catch {
+		throw new Error("Invalid JSON in usage.json.");
+	}
+	const profiles = (config as { codexProfiles?: unknown } | null)?.codexProfiles;
+	if (profiles === undefined) return [];
+	if (!Array.isArray(profiles)) throw new Error("Expected a codexProfiles array in usage.json.");
+	return profiles.map((entry, index) => {
+		const name = typeof entry?.label === "string" ? entry.label.trim() : "";
+		const dir = typeof entry?.agentDir === "string" ? entry.agentDir.trim() : "";
+		return {
+			label: name && name.length <= 100 && !/[\p{Cc}\p{Cf}]/u.test(name) ? name : `Profile ${index + 1}`,
+			agentDir: isAbsolute(dir) && !dir.includes("\0") ? dir : undefined,
+		};
+	});
+}
+
+async function currentCodexToken(ctx: ExtensionCommandContext): Promise<string> {
+	let resolved;
+	try {
+		resolved = await ctx.modelRegistry.getProviderAuth("openai-codex");
+	} catch {
+		throw new Error("Could not resolve the Pi Codex login. Check /login openai-codex.");
+	}
+	if (resolved?.source !== "OAuth" || !resolved.auth.apiKey) {
+		throw new Error("No Codex OAuth login in this Pi profile. Use /login openai-codex.");
+	}
+	return resolved.auth.apiKey;
+}
+
+function profileCodexToken(agentDir: string | undefined): Promise<string> {
+	if (!agentDir) return Promise.reject(new Error("Set an absolute agentDir in usage.json."));
+	return new Promise((resolve, reject) => {
+		execFile("pi", ["auth", "print-bearer-token", "--provider", "openai-codex"], {
+			cwd: homedir(),
+			env: { ...process.env, PI_CODING_AGENT_DIR: agentDir },
+			timeout: 10_000,
+			maxBuffer: 64 * 1024,
+		}, (error, stdout) => {
+			const token = !error && stdout.trim();
+			if (token) resolve(token);
+			else reject(new Error("Could not resolve this Pi profile's Codex OAuth login. Check the path and sign in with Pi."));
+		});
+	});
+}
+
+async function report(label: string, getReport: () => Promise<string>): Promise<{ text: string; available: boolean }> {
+	try {
+		return { text: await getReport(), available: true };
+	} catch (error) {
+		return { text: `${label} usage unavailable: ${(error as Error).message}`, available: false };
+	}
+}
+
 export default function copilotUsage(pi: ExtensionAPI): void {
 	pi.registerCommand("copilot", {
 		description: "Show GitHub Copilot AI credit usage",
 		handler: async (_args, ctx) => {
 			try {
-				const agentDir = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
-				const token = await getToken(await readAccount(agentDir), runGh);
-				ctx.ui.notify(formatUsage(await fetchUsage(token)), "info");
+				ctx.ui.notify(await copilotReport(agentDirectory()), "info");
 			} catch (error) {
 				ctx.ui.notify(`Copilot usage unavailable: ${(error as Error).message}`, "error");
 			}
+		},
+	});
+	pi.registerCommand("usage", {
+		description: "Show GitHub Copilot and OpenAI Codex account usage",
+		handler: async (_args, ctx) => {
+			const dir = agentDirectory();
+			const codex = (name: string, getToken: () => Promise<string>) => {
+				const heading = `Codex (${name})`;
+				return report(heading, async () => `${heading} · ${await fetchCodexUsage(await getToken())}`);
+			};
+			const [copilot, current, extra] = await Promise.all([
+				report("Copilot", () => copilotReport(dir)),
+				codex("Current Pi profile", () => currentCodexToken(ctx)),
+				codexProfiles(dir).then(
+					(profiles) => Promise.all(profiles.map(({ label, agentDir }) => codex(label, () => profileCodexToken(agentDir)))),
+					(error) => [{ text: `Codex profile configuration unavailable: ${(error as Error).message}`, available: false }],
+				),
+			]);
+			const results = [copilot, current, ...extra];
+			ctx.ui.notify(results.map(({ text }) => text).join("\n\n"), results.some(({ available }) => available) ? "info" : "error");
 		},
 	});
 }

@@ -23,7 +23,7 @@ On a new machine, run `scripts/bootstrap.sh`. It installs this package, superpow
 
 - [`btw.ts`](extensions/btw.ts) - `/btw` opens a separate, context-aware side-chat overlay for focused questions, planning, debugging, and quick exploration. `/btw-edit` enables file editing only for an explicitly requested change; the side thread can be summarized back into the main conversation.
 - [`token-rate.ts`](extensions/token-rate.ts) - replaces the built-in footer: drops the cumulative cache R/W totals, adds per-turn deltas (Δ↑ prompt incl. cache, Δ↓ output of the latest request), and shows the live output token rate (tokens/sec) in front of the model name while streaming. The rate uses provider-reported usage mid-stream when available, otherwise estimates tokens from streamed text (`chars/4`).
-- [`copilot-usage.ts`](extensions/copilot-usage.ts) - `/copilot` shows GitHub Copilot AI credits used, limit and reset date. Name the `gh` account in `~/.pi/agent/copilot-usage.json` (`{"ghUser": "..."}`); without it, token environment variables and then gh's active account are used.
+- [`copilot-usage.ts`](extensions/copilot-usage.ts) - `/usage` shows GitHub Copilot and OpenAI Codex account quotas. `/copilot` still shows just Copilot AI credits. See [Provider usage](#provider-usage).
 - [`diff.ts`](extensions/diff.ts) - `/diff` opens a GitHub-style viewer for staged and unstaged tracked changes.
 - [`edit.ts`](extensions/edit.ts) - `/edit recent` or `/edit @path...` opens files and folders in `$EDITOR` from the current terminal.
 - [`plan-mode`](extensions/plan-mode/) - session-scoped read-only planning and explicit plan export; see [Plan mode](#plan-mode).
@@ -47,6 +47,18 @@ On a new machine, run `scripts/bootstrap.sh`. It installs this package, superpow
   If Jira delivery is enabled in an older version, run `/jira-delivery disable`
   before upgrading to restore your underlying model. The read-only extension
   no longer registers the Jira delivery model or command.
+
+### Provider usage
+
+Run `/usage` for Copilot AI credits and Codex usage windows, spend caps, and reset times where available. The Codex report uses the current Pi profile's `/login openai-codex` login, not the Codex CLI or OMP login. Copilot uses `ghUser` in `<agent-dir>/copilot-usage.json` (`{"ghUser":"..."}`); if the file is absent, it uses `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, or `GITHUB_TOKEN`, then the active `gh` account. `<agent-dir>` defaults to `~/.pi/agent`.
+
+Pi stores one Codex login per agent directory. To include another login, sign in with a separate Pi profile, for example `PI_CODING_AGENT_DIR=/absolute/path/to/work-pi pi auth login openai-codex`. In the current profile's `<agent-dir>/usage.json`, list each **additional** profile you want to check:
+
+```json
+{"codexProfiles":[{"label":"Work","agentDir":"/absolute/path/to/work-pi"}]}
+```
+
+Additional profiles require `pi` on `PATH` with `pi auth print-bearer-token` support (provided by Pi 1.12). Each profile is shown separately; a failed check does not hide the others. The providers' undocumented usage endpoints may change. `/usage` does not make a model request or change quotas; Pi may refresh its OAuth login as usual.
 
 ### Footer stats (`token-rate.ts`)
 
