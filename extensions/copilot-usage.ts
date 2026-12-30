@@ -5,6 +5,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { fetchCodexUsage } from "./lib/codex-usage.ts";
+import { creditAmount, planLabel, resetsOn } from "./lib/usage-display.ts";
 
 // Undocumented endpoint; it can change without notice.
 const ENDPOINT = "https://api.github.com/copilot_internal/user";
@@ -17,6 +18,7 @@ type Exec = (args: string[], env: NodeJS.ProcessEnv) => Promise<{ code: number; 
 export interface Usage {
 	plan: string;
 	login: string;
+	accountId?: string;
 	resetDate: string;
 	unlimited: boolean;
 	used: number;
@@ -68,7 +70,7 @@ export async function getToken(account: string | undefined, exec: Exec): Promise
 	);
 }
 
-export function normalize(raw: any): Usage {
+export function normalize(raw: any, combined = false): Usage {
 	const text = (value: unknown): string => {
 		if (typeof value !== "string" || !value) throw new Error(SHAPE);
 		return value;
@@ -82,14 +84,16 @@ export function normalize(raw: any): Usage {
 	const usage: Usage = {
 		plan: text(raw.copilot_plan),
 		login: text(raw.login),
-		resetDate: text(raw.quota_reset_date),
+		resetDate: combined ? (typeof raw.quota_reset_date === "string" ? raw.quota_reset_date : "") : text(raw.quota_reset_date),
 		unlimited: snap.unlimited === true,
 		used: 0,
 		entitlement: 0,
 		percentLeft: 0,
 		overage: 0,
 	};
-	if (!/^\d{4}-(0[1-9]|1[0-2])-\d{2}$/.test(usage.resetDate)) throw new Error(SHAPE);
+	if (!combined && !/^\d{4}-(0[1-9]|1[0-2])-\d{2}$/.test(usage.resetDate)) throw new Error(SHAPE);
+	const id = raw.account_id;
+	if ((typeof id === "string" || typeof id === "number") && /^[A-Za-z0-9_-]{1,128}$/.test(String(id))) usage.accountId = String(id);
 	if (usage.unlimited) return usage;
 	usage.used = number(snap.credits_used);
 	usage.entitlement = number(snap.entitlement);
@@ -109,7 +113,19 @@ export function formatUsage(data: Usage): string {
 	return lines.join("\n");
 }
 
-export async function fetchUsage(token: string, fetchImpl: typeof fetch = fetch): Promise<Usage> {
+function formatCombinedCopilot(data: Usage): string {
+	const title = `GitHub Copilot (${planLabel(data.plan)}): ${data.login}${data.accountId ? ` (${data.accountId})` : ""}`;
+	const used = creditAmount.format(data.used);
+	const pct = Math.round(1000 * data.used / data.entitlement) / 10;
+	const amounts = data.unlimited ? "unlimited credits" : data.entitlement
+		? `${used} / ${creditAmount.format(data.entitlement)} credits · ${pct}% used`
+		: `${used} credits used (no personal limit)`;
+	const overage = data.overage ? `${creditAmount.format(data.overage)} credits over the limit` : undefined;
+	const details = [amounts, overage, resetsOn(data.resetDate)].filter(Boolean).join(" · ");
+	return `${title}\n${details}`;
+}
+
+export async function fetchUsage(token: string, fetchImpl: typeof fetch = fetch, combined = false): Promise<Usage> {
 	let response: Response;
 	let body: string;
 	try {
@@ -137,16 +153,17 @@ export async function fetchUsage(token: string, fetchImpl: typeof fetch = fetch)
 	} catch {
 		throw new Error(SHAPE);
 	}
-	return normalize(raw);
+	return normalize(raw, combined);
 }
 
 function agentDirectory(): string {
 	return process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
 }
 
-async function copilotReport(agentDir: string): Promise<string> {
+async function copilotReport(agentDir: string, combined = false): Promise<string> {
 	const token = await getToken(await readAccount(agentDir), runGh);
-	return formatUsage(await fetchUsage(token));
+	const usage = await fetchUsage(token, fetch, combined);
+	return combined ? formatCombinedCopilot(usage).replaceAll(token, "[redacted]") : formatUsage(usage);
 }
 
 interface CodexProfile {
@@ -233,13 +250,12 @@ export default function copilotUsage(pi: ExtensionAPI): void {
 		description: "Show GitHub Copilot and OpenAI Codex account usage",
 		handler: async (_args, ctx) => {
 			const dir = getAgentDir();
-			const codex = (name: string, getToken: () => Promise<string>) => {
-				const heading = `Codex (${name})`;
-				return report(heading, async () => `${heading} · ${await fetchCodexUsage(await getToken())}`);
+			const codex = (name: string | undefined, getToken: () => Promise<string>) => {
+				return report(`Codex (${name ?? "Current Pi profile"})`, async () => fetchCodexUsage(await getToken(), name));
 			};
 			const [copilot, current, extra] = await Promise.all([
-				report("Copilot", () => copilotReport(dir)),
-				codex("Current Pi profile", () => currentCodexToken(ctx)),
+				report("Copilot", () => copilotReport(dir, true)),
+				codex(undefined, () => currentCodexToken(ctx)),
 				codexProfiles(dir).then(
 					(profiles) => Promise.all(profiles.map(({ label, agentDir }, index) =>
 						codex(`${label} #${index + 1}`, () => profileCodexToken(agentDir)))),

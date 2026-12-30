@@ -1,3 +1,5 @@
+import { creditAmount, planLabel, resetsAt } from "./usage-display.ts";
+
 const ENDPOINT = "https://chatgpt.com/backend-api/wham/usage";
 const UNSUPPORTED = "Codex returned an unsupported usage response.";
 const ACCOUNT_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -45,9 +47,7 @@ function reset(window: JsonObject): string | undefined {
 	const at = number(window.reset_at);
 	const after = number(window.reset_after_seconds);
 	const millis = at ? at * 1000 : after === undefined ? NaN : Date.now() + after * 1000;
-	const date = new Date(millis);
-	if (!Number.isFinite(date.getTime())) return;
-	return `resets ${date.toISOString().slice(0, 16).replace("T", " ")} UTC`;
+	return resetsAt(millis);
 }
 
 function duration(seconds: number | undefined): string | undefined {
@@ -64,12 +64,11 @@ function windows(rate: unknown, name?: string): string[] {
 	for (const [key, fallback] of [["primary_window", "Primary"], ["secondary_window", "Secondary"]]) {
 		const window = record(limit?.[key]);
 		if (!window) continue;
-		const used = number(window.used_percent);
-		const remaining = used === undefined ? undefined : percent(100 - used);
+		const used = percent(window.used_percent);
 		const resets = reset(window);
-		if (remaining === undefined && !resets) continue;
+		if (used === undefined && !resets) continue;
 		const title = [name, duration(number(window.limit_window_seconds)) ?? fallback].filter(Boolean).join(" · ");
-		lines.push([title, remaining !== undefined ? `${remaining} left` : undefined, resets].filter(Boolean).join(" · "));
+		lines.push([title, used !== undefined ? `${used} used` : undefined, resets].filter(Boolean).join(" · "));
 	}
 	return lines;
 }
@@ -84,15 +83,15 @@ function spendCap(value: unknown): string | undefined {
 	const remaining = number(cap.remaining);
 	const pct = percent(used !== undefined && limit ? Math.min(100, 100 * used / limit) : cap.used_percent);
 	const unit = label(cap.unit) ?? "credits";
-	const amounts = used !== undefined && limit !== undefined ? `${used} / ${limit} ${unit}`
-		: used !== undefined ? `${used} ${unit} used`
-		: remaining !== undefined ? `${remaining} ${unit} left`
-		: limit !== undefined ? `limit ${limit} ${unit}` : undefined;
+	const amounts = used !== undefined && limit !== undefined ? `${creditAmount.format(used)} / ${creditAmount.format(limit)} ${unit}`
+		: used !== undefined ? `${creditAmount.format(used)} ${unit} used`
+		: remaining !== undefined ? `${creditAmount.format(remaining)} ${unit} left`
+		: limit !== undefined ? `limit ${creditAmount.format(limit)} ${unit}` : undefined;
 	const details = [amounts, pct !== undefined ? `${pct} used` : undefined, reached, reset(cap)].filter(Boolean);
 	return details.length ? ["Spend cap", ...details].join(" · ") : undefined;
 }
 
-export async function fetchCodexUsage(accessToken: string, fetchImpl: typeof fetch = fetch): Promise<string> {
+export async function fetchCodexUsage(accessToken: string, profile?: string, fetchImpl: typeof fetch = fetch): Promise<string> {
 	const identity = accountIdentity(accessToken);
 	if (!identity) throw new Error("Pi did not return a usable Codex login. Run /login openai-codex.");
 	let response: Response;
@@ -126,8 +125,9 @@ export async function fetchCodexUsage(accessToken: string, fetchImpl: typeof fet
 	const creditStatus = credits?.unlimited === true ? "unlimited credits"
 		: credits?.has_credits === true ? "credits available" : undefined;
 	if (!plan && !meters.length && !creditStatus) throw new Error(UNSUPPORTED);
-	const summary = [identity.email, identity.accountId, plan && `plan: ${plan}`, creditStatus].filter(Boolean).join(" · ");
-	return [summary, ...(meters.length ? meters : ["No usage windows or spend cap reported."])]
-		.join("\n  ")
+	const account = identity.email ? `${identity.email} (${identity.accountId})` : identity.accountId;
+	const heading = `OpenAI Codex${plan ? ` (${planLabel(plan)})` : ""}: ${account}${profile ? ` · ${profile}` : ""}`;
+	return [heading, ...(meters.length ? meters : [creditStatus ?? "No usage windows or spend cap reported."])]
+		.join("\n")
 		.replaceAll(accessToken, "[redacted]");
 }

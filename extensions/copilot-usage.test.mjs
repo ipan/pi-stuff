@@ -41,7 +41,7 @@ const spendOnly = {
 
 async function runUsage(t, { auth = oauth("workspace-a"), codex = () => Response.json(windows), copilot = () => Response.json(sample()), configure } = {}) {
 	const dir = await mkdtemp(join(tmpdir(), "pi-usage-"));
-	const keys = ["PI_CODING_AGENT_DIR", "COPILOT_GITHUB_TOKEN", "PATH", "HOME"];
+	const keys = ["PI_CODING_AGENT_DIR", "COPILOT_GITHUB_TOKEN", "PATH", "HOME", "TZ"];
 	const saved = new Map(keys.map((key) => [key, process.env[key]]));
 	t.after(async () => {
 		for (const [key, value] of saved) {
@@ -78,10 +78,10 @@ async function runUsage(t, { auth = oauth("workspace-a"), codex = () => Response
 
 test("/usage reports both providers and sends Pi OAuth only to the fixed Codex origin", async (t) => {
 	const { requests, output } = await runUsage(t);
-	assert.match(output, /Copilot business .*\n1006 \/ 3000 AI credits used/);
-	assert.match(output, /person@example\.test.*workspace-a.*plus/);
-	assert.match(output, /5h.*87\.5% left.*2027-01-01 00:00 UTC/);
-	assert.match(output, /7d.*0% left/);
+	assert.match(output, /GitHub Copilot \(Business\): ivan-pan-tfs\n1,006 \/ 3,000 credits · 33\.5% used/);
+	assert.match(output, /OpenAI Codex \(Personal\): person@example\.test \(workspace-a\)/);
+	assert.match(output, /5h.*12\.5% used/);
+	assert.match(output, /7d.*100% used/);
 	const codex = requests.find(({ url }) => url === "https://chatgpt.com/backend-api/wham/usage");
 	assert.ok(codex);
 	const headers = new Headers(codex.options.headers);
@@ -93,8 +93,9 @@ test("/usage reports both providers and sends Pi OAuth only to the fixed Codex o
 
 test("/usage reports a spend-only Business account even if Copilot fails", async (t) => {
 	const { output } = await runUsage(t, { codex: () => Response.json(spendOnly), copilot: () => new Response("", { status: 403 }) });
-	assert.match(output, /business/);
-	assert.match(output, /1800 \/ 3600 credits.*50% used/);
+	assert.match(output, /OpenAI Codex \(Business\): person@example\.test \(workspace-a\)/);
+	assert.match(output, /1,800 \/ 3,600 credits.*50% used/);
+	assert.doesNotMatch(output, /resets/);
 	assert.match(output, /Copilot usage unavailable:.*403/);
 	assert.doesNotMatch(output, /Primary|Secondary/);
 });
@@ -103,13 +104,13 @@ test("/usage skips Codex when Pi has no OAuth login", async (t) => {
 	const { requests, output } = await runUsage(t, { auth: { source: "OPENAI_API_KEY", auth: { apiKey: "not-oauth" } } });
 	assert.equal(requests.length, 1);
 	assert.match(output, /Codex.*\/login openai-codex/);
-	assert.match(output, /1006 \/ 3000 AI credits/);
+	assert.match(output, /1,006 \/ 3,000 credits/);
 });
 
 test("/usage hides raw credential resolver failures", async (t) => {
 	const { output } = await runUsage(t, { auth: new Error("resolver-secret") });
 	assert.match(output, /Codex.*unavailable/);
-	assert.match(output, /1006 \/ 3000 AI credits/);
+	assert.match(output, /1,006 \/ 3,000 credits/);
 	assert.doesNotMatch(output, /resolver-secret/);
 });
 
@@ -117,7 +118,7 @@ test("/usage reports malformed Codex payloads without inventing a quota or echoi
 	const { output } = await runUsage(t, { codex: () => Response.json({ rate_limit: { primary_window: {} }, raw: "private-body" }) });
 	assert.match(output, /Codex.*unsupported/);
 	assert.doesNotMatch(output, /private-body|0% left/);
-	assert.match(output, /1006 \/ 3000 AI credits/);
+	assert.match(output, /1,006 \/ 3,000 credits/);
 });
 
 test("/usage reads usage.json from Pi's tilde-expanded agent directory", { skip: process.platform === "win32" }, async (t) => {
@@ -127,7 +128,7 @@ test("/usage reads usage.json from Pi's tilde-expanded agent directory", { skip:
 		await writeFile(join(dir, "usage.json"), '{"codexProfiles":[{"label":"Other profile","agentDir":"invalid-relative-path"}]}');
 	} });
 	assert.match(output, /Other profile.*Set an absolute agentDir/);
-	assert.match(output, /Current Pi profile.*workspace-a/);
+	assert.match(output, /OpenAI Codex \(Personal\).*workspace-a/);
 });
 
 test("/usage waits for Pi to finish resolving a profile login that takes over ten seconds", { skip: process.platform === "win32" }, async (t) => {
@@ -136,7 +137,7 @@ test("/usage waits for Pi to finish resolving a profile login that takes over te
 		await writeFile(join(dir, "pi"), `#!/bin/sh\nsleep 10.25\necho '${jwt("workspace-slow")}'\n`, { mode: 0o700 });
 		process.env.PATH = `${dir}${delimiter}${process.env.PATH}`;
 	} });
-	assert.match(output, /Slow profile.*workspace-slow/);
+	assert.match(output, /workspace-slow.*Slow profile/);
 });
 
 test("/usage distinguishes failed profiles with identical labels", async (t) => {
@@ -157,8 +158,8 @@ test("/usage redacts the bearer even if Codex echoes it as an otherwise valid pl
 		codex: () => Response.json({ ...windows, plan_type: token }),
 	});
 	assert.ok(!output.includes(token), "bearer must not appear in the report");
-	assert.match(output, /5h.*87\.5% left/);
-	assert.match(output, /1006 \/ 3000 AI credits/);
+	assert.match(output, /5h.*12\.5% used/);
+	assert.match(output, /1,006 \/ 3,000 credits/);
 });
 
 test("/usage reports distinct Pi profiles and isolates a failed login and a denied quota request", { skip: process.platform === "win32" }, async (t) => {
@@ -174,12 +175,33 @@ test("/usage reports distinct Pi profiles and isolates a failed login and a deni
 				? new Response("private-body", { status: 401 }) : Response.json(spendOnly);
 		},
 	});
-	assert.match(output, /Current Pi profile.*person@example\.test.*workspace-a/);
-	assert.match(output, /secondary.*person@example\.test.*workspace-b/);
+	assert.match(output, /OpenAI Codex \(Business\): person@example\.test \(workspace-a\)/);
+	assert.match(output, /person@example\.test \(workspace-b\).*secondary/);
 	assert.match(output, /denied.*401/);
 	assert.match(output, /signed-out.*unavailable/);
-	assert.match(output, /1006 \/ 3000 AI credits/);
+	assert.match(output, /1,006 \/ 3,000 credits/);
 	assert.doesNotMatch(output, /child-secret|private-body|signature/);
+});
+
+test("/usage shows local timestamps through five days, and only a countdown beyond that", async (t) => {
+	t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-29T20:00:00Z") });
+	const { output } = await runUsage(t, {
+		configure() { process.env.TZ = "America/Los_Angeles"; },
+		copilot: () => Response.json(sample({}, { quota_reset_date: "2027-01-01", account_id: 42 })),
+		codex: () => Response.json({ ...windows, rate_limit: {
+			primary_window: { limit_window_seconds: 18000, used_percent: 12.5, reset_at: 1799006400 },
+			secondary_window: { limit_window_seconds: 604800, used_percent: 100, reset_after_seconds: 432001 },
+		} }),
+	});
+	assert.match(output, /ivan-pan-tfs \(42\)\n[^\n]*resets in 3d\n/);
+	assert.match(output, /5h · 12\.5% used · resets in 5d 0h \(Jan 3, 12:00 PM PST\)/);
+	assert.match(output, /7d · 100% used · resets in 5d 0h$/);
+});
+
+test("/usage reports Copilot credits when the reset date is unavailable", async (t) => {
+	const { output } = await runUsage(t, { copilot: () => Response.json(sample({}, { quota_reset_date: undefined })) });
+	assert.match(output, /1,006 \/ 3,000 credits · 33\.5% used\n\n/);
+	assert.doesNotMatch(output, /Copilot usage unavailable/);
 });
 
 test("formats the verified response", () => {

@@ -50,7 +50,7 @@ On a new machine, run `scripts/bootstrap.sh`. It installs this package, superpow
 
 ### Provider usage
 
-Run `/usage` for Copilot AI credits and Codex usage windows, spend caps, and reset times where available. The Codex report uses the current Pi profile's `/login openai-codex` login, not the Codex CLI or OMP login. Copilot uses `ghUser` in `<agent-dir>/copilot-usage.json` (`{"ghUser":"..."}`); if the file is absent, it uses `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, or `GITHUB_TOKEN`, then the active `gh` account. `<agent-dir>` defaults to `~/.pi/agent`.
+Run `/usage` for Copilot AI credits and Codex usage windows or spend caps. Each account shows credits used and total, or just the percentage used if the provider doesn't report credit amounts. Reset countdowns include the local date and time only when the provider supplies an exact timestamp within five days. The Codex report uses the current Pi profile's `/login openai-codex` login, not the Codex CLI or OMP login. Copilot uses `ghUser` in `<agent-dir>/copilot-usage.json` (`{"ghUser":"..."}`); if the file is absent, it uses `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, or `GITHUB_TOKEN`, then the active `gh` account. `<agent-dir>` defaults to `~/.pi/agent`.
 
 Pi stores one Codex login per agent directory. To include another login, sign in with a separate Pi profile, for example `PI_CODING_AGENT_DIR=/absolute/path/to/work-pi pi auth login openai-codex`. In the current profile's `<agent-dir>/usage.json`, list each **additional** profile you want to check:
 
