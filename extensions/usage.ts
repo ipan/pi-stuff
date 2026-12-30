@@ -1,4 +1,4 @@
-/** `/copilot` checks Copilot credits; `/usage` also checks configured Pi Codex logins. */
+/** `/usage` reports Copilot credits and quota for configured Pi Codex logins. */
 import { getAgentDir, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
@@ -11,7 +11,6 @@ import { creditAmount, planLabel, resetsOn, usedCreditAmount } from "./lib/usage
 const ENDPOINT = "https://api.github.com/copilot_internal/user";
 const TOKEN_VARS = ["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"];
 const SHAPE = "GitHub's response changed or is unsupported (expected AI credit billing); no numbers shown.";
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 type Exec = (args: string[], env: NodeJS.ProcessEnv) => Promise<{ code: number; stdout: string }>;
 
@@ -23,7 +22,6 @@ export interface Usage {
 	unlimited: boolean;
 	used: number;
 	entitlement: number;
-	percentLeft: number;
 	overage: number;
 }
 
@@ -70,7 +68,7 @@ export async function getToken(account: string | undefined, exec: Exec): Promise
 	);
 }
 
-export function normalize(raw: any, combined = false): Usage {
+export function normalize(raw: any): Usage {
 	const text = (value: unknown): string => {
 		if (typeof value !== "string" || !value) throw new Error(SHAPE);
 		return value;
@@ -84,36 +82,22 @@ export function normalize(raw: any, combined = false): Usage {
 	const usage: Usage = {
 		plan: text(raw.copilot_plan),
 		login: text(raw.login),
-		resetDate: combined ? (typeof raw.quota_reset_date === "string" ? raw.quota_reset_date : "") : text(raw.quota_reset_date),
+		resetDate: typeof raw.quota_reset_date === "string" ? raw.quota_reset_date : "",
 		unlimited: snap.unlimited === true,
 		used: 0,
 		entitlement: 0,
-		percentLeft: 0,
 		overage: 0,
 	};
-	if (!combined && !/^\d{4}-(0[1-9]|1[0-2])-\d{2}$/.test(usage.resetDate)) throw new Error(SHAPE);
 	const id = raw.account_id;
 	if ((typeof id === "string" || typeof id === "number") && /^[A-Za-z0-9_-]{1,128}$/.test(String(id))) usage.accountId = String(id);
 	if (usage.unlimited) return usage;
 	usage.used = number(snap.credits_used);
 	usage.entitlement = number(snap.entitlement);
 	usage.overage = number(snap.overage_count);
-	if (usage.entitlement) usage.percentLeft = Math.round(number(snap.percent_remaining));
 	return usage;
 }
 
-export function formatUsage(data: Usage): string {
-	const lines = [`Copilot ${data.plan} (${data.login})`];
-	if (data.unlimited) lines.push("unlimited AI credits");
-	else if (!data.entitlement) lines.push(`${data.used} AI credits used (no personal limit)`);
-	else lines.push(`${data.used} / ${data.entitlement} AI credits used, ${data.percentLeft}% left`);
-	if (data.overage) lines.push(`${data.overage} credits over the limit`);
-	const [, month, day] = data.resetDate.split("-").map(Number);
-	lines.push(`resets ${MONTHS[month - 1]} ${day}`);
-	return lines.join("\n");
-}
-
-function formatCombinedCopilot(data: Usage): string {
+function formatCopilotUsage(data: Usage): string {
 	const title = `GitHub Copilot (${planLabel(data.plan)}): ${data.login}${data.accountId ? ` (${data.accountId})` : ""}`;
 	const used = usedCreditAmount.format(data.used);
 	const pct = Math.round(1000 * data.used / data.entitlement) / 10;
@@ -125,7 +109,7 @@ function formatCombinedCopilot(data: Usage): string {
 	return `${title}\n${details}`;
 }
 
-export async function fetchUsage(token: string, fetchImpl: typeof fetch = fetch, combined = false): Promise<Usage> {
+export async function fetchUsage(token: string, fetchImpl: typeof fetch = fetch): Promise<Usage> {
 	let response: Response;
 	let body: string;
 	try {
@@ -153,17 +137,12 @@ export async function fetchUsage(token: string, fetchImpl: typeof fetch = fetch,
 	} catch {
 		throw new Error(SHAPE);
 	}
-	return normalize(raw, combined);
+	return normalize(raw);
 }
 
-function agentDirectory(): string {
-	return process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
-}
-
-async function copilotReport(agentDir: string, combined = false): Promise<string> {
+async function copilotReport(agentDir: string): Promise<string> {
 	const token = await getToken(await readAccount(agentDir), runGh);
-	const usage = await fetchUsage(token, fetch, combined);
-	return combined ? formatCombinedCopilot(usage).replaceAll(token, "[redacted]") : formatUsage(usage);
+	return formatCopilotUsage(await fetchUsage(token)).replaceAll(token, "[redacted]");
 }
 
 interface CodexProfile {
@@ -235,17 +214,7 @@ async function report(label: string, getReport: () => Promise<string>): Promise<
 	}
 }
 
-export default function copilotUsage(pi: ExtensionAPI): void {
-	pi.registerCommand("copilot", {
-		description: "Show GitHub Copilot AI credit usage",
-		handler: async (_args, ctx) => {
-			try {
-				ctx.ui.notify(await copilotReport(agentDirectory()), "info");
-			} catch (error) {
-				ctx.ui.notify(`Copilot usage unavailable: ${(error as Error).message}`, "error");
-			}
-		},
-	});
+export default function usage(pi: ExtensionAPI): void {
 	pi.registerCommand("usage", {
 		description: "Show GitHub Copilot and OpenAI Codex account usage",
 		handler: async (_args, ctx) => {
@@ -254,7 +223,7 @@ export default function copilotUsage(pi: ExtensionAPI): void {
 				return report(`Codex (${name ?? "Current Pi profile"})`, async () => fetchCodexUsage(await getToken(), name));
 			};
 			const [copilot, current, extra] = await Promise.all([
-				report("Copilot", () => copilotReport(dir, true)),
+				report("Copilot", () => copilotReport(dir)),
 				codex(undefined, () => currentCodexToken(ctx)),
 				codexProfiles(dir).then(
 					(profiles) => Promise.all(profiles.map(({ label, agentDir }, index) =>

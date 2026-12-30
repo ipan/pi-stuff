@@ -23,7 +23,7 @@ On a new machine, run `scripts/bootstrap.sh`. It installs this package, superpow
 
 - [`btw.ts`](extensions/btw.ts) - `/btw` opens a separate, context-aware side-chat overlay for focused questions, planning, debugging, and quick exploration. `/btw-edit` enables file editing only for an explicitly requested change; the side thread can be summarized back into the main conversation.
 - [`token-rate.ts`](extensions/token-rate.ts) - replaces the built-in footer: drops the cumulative cache R/W totals, adds per-turn deltas (Δ↑ prompt incl. cache, Δ↓ output of the latest request), and shows the live output token rate (tokens/sec) in front of the model name while streaming. The rate uses provider-reported usage mid-stream when available, otherwise estimates tokens from streamed text (`chars/4`).
-- [`copilot-usage.ts`](extensions/copilot-usage.ts) - `/usage` shows GitHub Copilot and OpenAI Codex account quotas. `/copilot` still shows just Copilot AI credits. See [Provider usage](#provider-usage).
+- [`usage.ts`](extensions/usage.ts) - `/usage` shows GitHub Copilot and OpenAI Codex account quotas. See [Provider usage](#provider-usage).
 - [`diff.ts`](extensions/diff.ts) - `/diff` opens a GitHub-style viewer for staged and unstaged tracked changes.
 - [`edit.ts`](extensions/edit.ts) - `/edit recent` or `/edit @path...` opens files and folders in `$EDITOR` from the current terminal.
 - [`plan-mode`](extensions/plan-mode/) - session-scoped read-only planning and explicit plan export; see [Plan mode](#plan-mode).
@@ -49,6 +49,8 @@ On a new machine, run `scripts/bootstrap.sh`. It installs this package, superpow
   no longer registers the Jira delivery model or command.
 
 ### Provider usage
+
+`/usage` replaces the standalone `/copilot` command. Package installs pick up the renamed extension on `/reload`; if you load it by filename, use `extensions/usage.ts` instead of `extensions/copilot-usage.ts`. Your existing `copilot-usage.json` still works.
 
 Run `/usage` for Copilot AI credits and Codex usage windows or spend caps. Each account shows credits used and total, or just the percentage used if the provider doesn't report credit amounts. Reset countdowns include the local date and time only when the provider supplies an exact timestamp within five days. The Codex report uses the current Pi profile's `/login openai-codex` login, not the Codex CLI or OMP login. Copilot uses `ghUser` in `<agent-dir>/copilot-usage.json` (`{"ghUser":"..."}`); if the file is absent, it uses `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, or `GITHUB_TOKEN`, then the active `gh` account. `<agent-dir>` defaults to `~/.pi/agent`.
 

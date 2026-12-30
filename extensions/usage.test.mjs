@@ -4,9 +4,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
-const { default: register, fetchUsage, formatUsage, getToken, normalize, readAccount } = await import("./copilot-usage.ts");
-
-const HEAD = "Copilot business (ivan-pan-tfs)";
+const { default: register, fetchUsage, getToken, normalize, readAccount } = await import("./usage.ts");
 const sample = (snap = {}, top = {}) => ({
 	login: "ivan-pan-tfs",
 	copilot_plan: "business",
@@ -20,7 +18,6 @@ const sample = (snap = {}, top = {}) => ({
 	},
 	...top,
 });
-const text = (snap, top) => formatUsage(normalize(sample(snap, top)));
 
 const jwt = (id) => `eyJhbGciOiJSUzI1NiJ9.${Buffer.from(JSON.stringify({
 	"https://api.openai.com/auth": { chatgpt_account_id: id },
@@ -63,7 +60,7 @@ async function runUsage(t, { auth = oauth("workspace-a"), codex = () => Response
 	});
 	const commands = {};
 	register({ registerCommand(name, options) { commands[name] = options; } });
-	assert.ok(commands.usage, "registers /usage");
+	assert.deepEqual(Object.keys(commands), ["usage"], "registers only /usage");
 	const notes = [];
 	await commands.usage.handler("", {
 		modelRegistry: { async getProviderAuth(provider) {
@@ -216,15 +213,19 @@ test("/usage rounds fractional credits used without rounding the credit limits",
 	assert.match(output, /1,800\.3 \/ 3,600\.125 credits/);
 });
 
-test("formats the verified response", () => {
-	assert.equal(text(), `${HEAD}\n1006 / 3000 AI credits used, 66% left\nresets Jan 1`);
+test("/usage reports Copilot credits without a personal limit", async (t) => {
+	const { output } = await runUsage(t, { copilot: () => Response.json(sample({ entitlement: 0 })) });
+	assert.match(output, /1,006\.0 credits used \(no personal limit\)/);
 });
 
-test("no limit, unlimited and overage", () => {
-	assert.equal(text({ entitlement: 0 }), `${HEAD}\n1006 AI credits used (no personal limit)\nresets Jan 1`);
-	assert.equal(text({ unlimited: true }), `${HEAD}\nunlimited AI credits\nresets Jan 1`);
-	assert.match(text({ percent_remaining: 66.5 }), /67% left/);
-	assert.match(text({ overage_count: 25 }), /\n25 credits over the limit\n/);
+test("/usage reports unlimited Copilot credits even if no credit amounts are present", async (t) => {
+	const { output } = await runUsage(t, { copilot: () => Response.json(sample({ unlimited: true, credits_used: undefined })) });
+	assert.match(output, /GitHub Copilot[^\n]*\nunlimited credits/);
+});
+
+test("/usage reports Copilot overage without requiring percent remaining", async (t) => {
+	const { output } = await runUsage(t, { copilot: () => Response.json(sample({ credits_used: 3025, overage_count: 25, percent_remaining: undefined })) });
+	assert.match(output, /3,025\.0 \/ 3,000 credits · 100\.8% used · 25 credits over the limit/);
 });
 
 test("unsupported responses give no numbers", () => {
@@ -233,9 +234,7 @@ test("unsupported responses give no numbers", () => {
 		{},
 		sample({}, { token_based_billing: false }),
 		sample({}, { login: undefined }),
-		sample({}, { quota_reset_date: "soon" }),
 		sample({ credits_used: undefined }),
-		sample({ percent_remaining: "x" }),
 		sample({ entitlement: null }),
 	]) {
 		assert.throws(() => normalize(raw), /unsupported/);
@@ -289,7 +288,7 @@ test("readAccount", async () => {
 	}
 });
 
-test("registers /copilot and reports errors as notifications", async () => {
+test("/usage reports Copilot config errors even when Codex is signed out", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "pi-copilot-"));
 	const saved = process.env.PI_CODING_AGENT_DIR;
 	process.env.PI_CODING_AGENT_DIR = dir;
@@ -298,7 +297,10 @@ test("registers /copilot and reports errors as notifications", async () => {
 		const commands = {};
 		register({ registerCommand: (name, options) => { commands[name] = options; } });
 		const notes = [];
-		await commands.copilot.handler("", { ui: { notify: (...note) => notes.push(note) } });
+		await commands.usage.handler("", {
+			modelRegistry: { async getProviderAuth() { return undefined; } },
+			ui: { notify: (...note) => notes.push(note) },
+		});
 		assert.equal(notes[0][1], "error");
 		assert.match(notes[0][0], /Copilot usage unavailable: .*copilot-usage\.json/);
 	} finally {
