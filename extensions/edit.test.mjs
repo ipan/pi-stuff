@@ -8,23 +8,25 @@ const {
 	buildEditorInvocation,
 	createRecentFiles,
 	getChangedFilePath,
-	parseEditArgs,
 	recordChangedFile,
 	resolveEditTargets,
 } = await import("./edit.ts");
 
-test("parseEditArgs reserves recent as the recent-files subcommand", () => {
-	assert.deepEqual(parseEditArgs(["recent"]), { recent: true, paths: [] });
-	assert.deepEqual(parseEditArgs(["@notes.md"]), { recent: false, paths: ["@notes.md"] });
+test("resolveEditTargets defaults to only the most recently changed file", () => {
+	assert.deepEqual(resolveEditTargets("/repo", [], ["/repo/new.ts", "/repo/old.ts"]), ["/repo/new.ts"]);
+	assert.deepEqual(resolveEditTargets("/repo", [], []), []);
 });
 
-test("resolveEditTargets resolves @ paths and allows a new file", async () => {
+test("resolveEditTargets accepts literal paths and allows new files", async () => {
 	const cwd = await mkdtemp(join(tmpdir(), "pi-edit-"));
 	try {
-		assert.deepEqual(resolveEditTargets(cwd, ["@notes.md", "@folder/file.ts"]), [
+		assert.deepEqual(resolveEditTargets(cwd, ["recent"], [join(cwd, "old.ts")]), [join(cwd, "recent")]);
+		assert.deepEqual(resolveEditTargets(cwd, ["notes.md", "@folder/file.ts"], []), [
 			join(cwd, "notes.md"),
-			join(cwd, "folder/file.ts"),
+			join(cwd, "@folder/file.ts"),
 		]);
+		assert.deepEqual(resolveEditTargets(cwd, ["@notes.md"], []), [join(cwd, "@notes.md")]);
+		assert.throws(() => resolveEditTargets(cwd, [""], []), /requires a non-empty path/);
 	} finally {
 		await rm(cwd, { recursive: true, force: true });
 	}

@@ -5,11 +5,6 @@ import type { TUI } from "@earendil-works/pi-tui";
 
 type Level = "info" | "warning" | "error";
 
-type ParsedEditArgs = {
-	recent: boolean;
-	paths: string[];
-};
-
 type EditorInvocation = {
 	command: string;
 	args: string[];
@@ -33,19 +28,10 @@ function tokenize(input: string): string[] {
 	return tokens;
 }
 
-export function parseEditArgs(tokens: string[]): ParsedEditArgs {
-	return tokens.length === 1 && tokens[0] === "recent"
-		? { recent: true, paths: [] }
-		: { recent: false, paths: tokens };
-}
-
-export function resolveEditTargets(cwd: string, paths: string[]): string[] {
-	return paths.map((candidate) => {
-		if (!candidate.startsWith("@")) {
-			throw new Error("/edit paths must begin with @.");
-		}
-		const target = candidate.slice(1);
-		if (!target) throw new Error("/edit requires a path after @.");
+export function resolveEditTargets(cwd: string, paths: string[], recentFiles: string[]): string[] {
+	if (paths.length === 0) return recentFiles.slice(0, 1);
+	return paths.map((target) => {
+		if (!target) throw new Error("/edit requires a non-empty path.");
 		return path.resolve(cwd, target);
 	});
 }
@@ -116,19 +102,15 @@ export default function (pi: ExtensionAPI): void {
 	});
 
 	pi.registerCommand("edit", {
-		description: "Open recent changed files or @paths with $EDITOR. Usage: /edit recent | /edit @path...",
+		description: "Open the most recently changed file or explicit paths with $EDITOR. Usage: /edit [path...]",
 		handler: async (args, ctx) => {
 			if (ctx.mode !== "tui") {
 				notify(ctx, "/edit is available only in interactive TUI mode.", "warning");
 				return;
 			}
 
-			const { recent, paths } = parseEditArgs(tokenize(args.trim()));
-			if (!recent && paths.length === 0) {
-				notify(ctx, "Usage: /edit recent | /edit @path...", "warning");
-				return;
-			}
-			if (recent && recentFiles.length === 0) {
+			const paths = tokenize(args.trim());
+			if (paths.length === 0 && recentFiles.length === 0) {
 				notify(ctx, "No files have been changed by the agent in this session.", "info");
 				return;
 			}
@@ -141,7 +123,7 @@ export default function (pi: ExtensionAPI): void {
 
 			let invocation: EditorInvocation;
 			try {
-				const targets = recent ? recentFiles : resolveEditTargets(ctx.cwd, paths);
+				const targets = resolveEditTargets(ctx.cwd, paths, recentFiles);
 				invocation = buildEditorInvocation(editorCommand, targets);
 			} catch (error) {
 				notify(ctx, error instanceof Error ? error.message : "Unable to open editor.", "error");

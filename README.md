@@ -27,7 +27,7 @@ If the `roborev` CLI is present, bootstrap also installs its skills into `~/.age
 - [`token-rate.ts`](extensions/token-rate.ts) - replaces the built-in footer with per-request token counts and an output-rate display. See [Footer stats](#footer-stats-token-ratets).
 - [`usage.ts`](extensions/usage.ts) - `/usage` shows GitHub Copilot and OpenAI Codex account quotas. See [Provider usage](#provider-usage).
 - [`diff.ts`](extensions/diff.ts) - `/diff` opens a GitHub-style viewer for the net tracked changes against `HEAD` and for untracked files that Git does not ignore.
-- [`edit.ts`](extensions/edit.ts) - `/edit recent` or `/edit @path...` opens files and folders in `$EDITOR` from the current terminal.
+- [`edit.ts`](extensions/edit.ts) - `/edit` opens the last file changed by the agent in this session; `/edit path...` opens the specified files or folders in `$EDITOR`. Quote paths that contain spaces.
 - [`plan-mode`](extensions/plan-mode/) - session-scoped read-only planning and explicit plan export; see [Plan mode](#plan-mode).
 - [`review.ts`](extensions/review.ts) - `/review` reviews a pull request, branch, commit, uncommitted changes, or selected paths; `/end-review` returns from a review session. Originally authored by [Armin Ronacher](https://github.com/mitsuhiko) and imported from [agent-stuff](https://github.com/mitsuhiko/agent-stuff).
 - [`security`](extensions/security/) - `/security-scan` scans a repository for
