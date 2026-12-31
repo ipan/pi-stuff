@@ -19,12 +19,12 @@ stay compatible, but every model call goes to your own endpoint.
 
 The scanner resolves the internal model in this order:
 
-1. Environment overrides:
-   - `SECURITY_MODEL_BASE_URL` (e.g. `http://127.0.0.1:18083/v1`)
-   - `SECURITY_MODEL_API_KEY` (defaults to `local`)
-   - `SECURITY_MODEL` (e.g. `deepseek-v4-flash`)
-2. Otherwise, the first `openai-completions` provider in Pi's model config
-   (`~/.pi/agent/models.json`, or `$PI_CODING_AGENT_DIR/models.json`).
+1. Use environment overrides when both `SECURITY_MODEL_BASE_URL` (for example,
+   `http://127.0.0.1:18083/v1`) and `SECURITY_MODEL` (for example,
+   `deepseek-v4-flash`) are set. `SECURITY_MODEL_API_KEY` is optional and defaults to `local`.
+2. Otherwise, use the first `openai-completions` provider with a base URL and a
+   model ID on its first model entry in Pi's `models.json` (`~/.pi/agent/models.json`,
+   or `$PI_CODING_AGENT_DIR/models.json`).
 
 ## Usage
 
@@ -48,8 +48,9 @@ Each scan writes to `<path>/.codex-security/` (override with `outputDir`):
 
 ## Notes
 
-- The scanner inventories source files (respecting gitignore when in a git repo),
-  batches them, and asks the internal model for structured JSON findings.
+- In a Git worktree, the scanner inventories tracked files and untracked files
+  that Git does not ignore, then applies its own filters. It batches the selected
+  source files and sends them to the configured endpoint for structured JSON findings.
 - Its own output directory is excluded from re-scanning.
 - Model output is a starting point — verify findings against source before fixing.
 

@@ -1,5 +1,9 @@
 # Provider usage
 
+> **Historical design:** The `/copilot` command and its `gh` fallback described
+> below were removed. For current behavior and setup, see the
+> [Provider usage documentation](../../../README.md#provider-usage).
+
 Add a read-only Pi command, `/usage`, that reports quota using the credentials already configured for Codex and Copilot.
 
 - Codex uses the current Pi profile's `openai-codex` OAuth login. Stock Pi stores one login per provider per profile. For additional accounts, accept an explicit list of labeled Pi profiles; report each separately. Do not discover accounts by scanning the filesystem or fall back to OMP or the Codex CLI.
